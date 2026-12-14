@@ -1,0 +1,35 @@
+{
+  "name": "follow-agent",
+  "displayName": "Follow Agent",
+  "description": "Claude Code·Codex가 고친 코드를 에이전트 칸에서 타이핑처럼 재생하고(이름 커서·바뀐 줄 강조), 화면 파일이면 개발 서버를 내장 브라우저로 띄운다. ~/.claude/hooks/follow-edit.sh 훅과 함께 쓴다.",
+  "publisher": "altair",
+  "version": "0.2.1",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "followAgent.toggle", "title": "Follow Agent: 켜기/끄기" },
+      { "command": "followAgent.openRealFile", "title": "실제 파일 열기", "icon": "$(go-to-file)" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "followAgent.openRealFile", "when": "resourceScheme == follow-agent", "group": "navigation" }
+      ],
+      "commandPalette": [
+        { "command": "followAgent.openRealFile", "when": "resourceScheme == follow-agent" }
+      ]
+    },
+    "configuration": {
+      "title": "Follow Agent",
+      "properties": {
+        "followAgent.enabled": { "type": "boolean", "default": true, "description": "에이전트 수정 재생을 켠다." },
+        "followAgent.typingSpeed": { "type": "number", "default": 45, "minimum": 5, "description": "초당 입력 글자 수." },
+        "followAgent.highlightSeconds": { "type": "number", "default": 6, "minimum": 0, "description": "재생 뒤 바뀐 줄을 강조하는 시간(초)." },
+        "followAgent.openBrowser": { "type": "boolean", "default": true, "description": "화면 파일을 고치면 개발 서버를 내장 브라우저로 띄운다." }
+      }
+    }
+  }
+}

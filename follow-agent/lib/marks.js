@@ -1,0 +1,179 @@
+// 번호 표시(marks): 바뀐 곳마다 번호를 붙이고, 화면 요소와 연결할 단서를 만든다.
+// - describeOp:    재생 작업(op) 하나 → { line, endLine, selectors, texts, label }
+// - extractNumbers: 사용자 메시지 속 "2번", "②" → [2]
+// - formatContext:  번호 → 에이전트가 읽을 위치 설명
+// - saveMarks/loadMarks/resetMarks: 프로젝트별 번호 저장(질문 훅과 확장이 함께 씀)
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+
+const CSS_RE = /\.(css|scss|sass|less)$/i;
+const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+
+function lineOf(text, offset) {
+  let n = 0;
+  for (let i = text.indexOf('\n'); i !== -1 && i < offset; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+}
+
+function cssEscape(s) {
+  return s.replace(/([^\w-])/g, '\\$1');
+}
+
+function cleanSelector(s) {
+  return s.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+}
+
+/** CSS에서 offset이 들어 있는 가장 안쪽 규칙의 선택자 목록. @media 등은 건너뛴다. */
+function cssSelectorsAt(text, offset) {
+  let depth = 0;
+  for (let i = offset - 1; i >= 0; i--) {
+    const c = text[i];
+    if (c === '}') depth++;
+    else if (c === '{') {
+      if (depth > 0) { depth--; continue; }
+      const from = Math.max(text.lastIndexOf('}', i - 1), text.lastIndexOf('{', i - 1), text.lastIndexOf(';', i - 1)) + 1;
+      const sel = cleanSelector(text.slice(from, i));
+      if (sel && !sel.startsWith('@')) return splitSelectors(sel);
+    }
+  }
+  // 규칙 바깥(선택자 자체를 바꾼 경우): 그 줄부터 다음 '{'까지
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  const brace = text.indexOf('{', offset);
+  if (brace === -1) return [];
+  const sel = cleanSelector(text.slice(lineStart, brace));
+  return sel && !sel.startsWith('@') ? splitSelectors(sel) : [];
+}
+
+function splitSelectors(sel) {
+  return sel.split(',').map((s) => s.trim()).filter((s) => s && !s.includes('&'));
+}
+
+/** 줄들에 있는 className/class 값 → '.a.b' 선택자 */
+function classSelectors(lines) {
+  const out = [];
+  const re = /\b(?:className|class)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*["'`]([^"'`]*)["'`]\s*\})/g;
+  for (const line of lines) {
+    for (const m of line.matchAll(re)) {
+      const classes = (m[1] ?? m[2] ?? m[3] ?? '').split(/\s+/).filter((c) => c && !/[${}]/.test(c));
+      if (classes.length) out.push(classes.map((c) => `.${cssEscape(c)}`).join(''));
+    }
+  }
+  return out;
+}
+
+/** 넣은 글자에서 화면에 보일 글자만: 태그·중괄호 식을 빼고 공백 정리 */
+function visibleText(ins, after, at) {
+  const lastLt = after.lastIndexOf('<', at - 1), lastGt = after.lastIndexOf('>', at - 1);
+  if (lastLt > lastGt) return null; // 태그 속성 안
+  const t = ins.replace(/<[^>]*>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length >= 2 && /[\p{L}\p{N}]/u.test(t) ? t : null;
+}
+
+/** Text of the changed lines that would show on screen (tags and {expressions} removed). Nothing if it's 1 character or less */
+function lineText(lines) {
+  const t = lines.join(' ').replace(/<[^>]*>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length >= 2 && !/[<>]/.test(t) ? t : null;
+}
+
+const uniq = (a) => [...new Set(a)];
+
+/**
+ * 재생 작업 하나를 화면과 연결할 단서로.
+ * @param {string} file 실제 파일 경로
+ * @param {string} after 수정 후 내용
+ * @param {{at:number, del:string, ins:string}} op
+ */
+function describeOp(file, after, op) {
+  const start = op.at;
+  const end = op.at + op.ins.length;
+  const line = lineOf(after, start) + 1;
+  const endLine = lineOf(after, Math.max(start, end - (op.ins.endsWith('\n') ? 1 : 0))) + 1;
+  const base = path.basename(file);
+  const fallback = `${base}:${line}`;
+
+  if (CSS_RE.test(file)) {
+    const selectors = uniq(cssSelectorsAt(after, start));
+    return { line, endLine, selectors, texts: [], label: selectors[0] || fallback };
+  }
+  const lines = after.split('\n').slice(line - 1, endLine);
+  const selectors = uniq(classSelectors(lines));
+  const t = op.ins ? visibleText(op.ins, after, start) : null;
+  // When text was inserted, search first with the whole changed line's text (more specific), then the inserted fragment
+  const whole = t ? lineText(lines) : null;
+  const texts = uniq([whole, t].filter(Boolean));
+  return { line, endLine, selectors, texts, label: texts[0] || selectors[0] || fallback };
+}
+
+/** "2번", "3 번", "②" → 숫자 목록(순서 유지, 중복 제거) */
+function extractNumbers(prompt) {
+  const out = [];
+  const s = String(prompt || '');
+  for (const m of s.matchAll(/(\d{1,3})\s*번/g)) out.push(Number(m[1]));
+  for (const ch of s) {
+    const i = CIRCLED.indexOf(ch);
+    if (i >= 0) out.push(i + 1);
+  }
+  return uniq(out).filter((n) => n > 0);
+}
+
+function formatContext(marks, numbers, root) {
+  const rows = [];
+  for (const n of numbers) {
+    const m = marks.find((x) => x.n === n);
+    if (!m) continue;
+    const rel = root && m.file.startsWith(root + path.sep) ? m.file.slice(root.length + 1) : m.file;
+    const lines = m.line === m.endLine ? `${m.line}` : `${m.line}-${m.endLine}`;
+    let row = `${n}번 = ${rel} ${lines}번 줄`;
+    if (m.selectors && m.selectors.length) row += ` (${m.selectors.join(', ')})`;
+    if (m.texts && m.texts.length) row += ` — 화면 글자 '${m.texts[0]}'`;
+    if (m.agent) row += ` · ${m.agent}가 직전 요청에서 고친 곳`;
+    rows.push(row);
+  }
+  if (!rows.length) return '';
+  return ['[Follow Agent] 사용자가 말한 번호는 브라우저·코드 칸에 표시된 "직전 요청에서 바뀐 곳" 번호입니다:', ...rows].join('\n');
+}
+
+// ── 저장 ──
+function defaultHome() {
+  return process.env.FOLLOW_AGENT_HOME || path.join(os.homedir(), '.claude', 'follow-agent');
+}
+
+function marksFile(root, home = defaultHome()) {
+  const id = crypto.createHash('sha1').update(root).digest('hex').slice(0, 16);
+  return path.join(home, 'marks', `${id}.json`);
+}
+
+function loadMarks(root, home) {
+  try { return JSON.parse(fs.readFileSync(marksFile(root, home), 'utf8')); } catch { return []; }
+}
+
+function saveMarks(root, marks, home) {
+  const f = marksFile(root, home);
+  const dir = path.dirname(f);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(marks), { mode: 0o600 });
+  fs.renameSync(tmp, f);
+}
+
+function resetMarks(root, home) {
+  try { fs.unlinkSync(marksFile(root, home)); } catch { /* 없음 */ }
+}
+
+/** 프로젝트 기준 폴더: git 최상위, 아니면 그 폴더(실제 경로) */
+function projectRoot(dir) {
+  try {
+    const top = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (top) return fs.realpathSync(top);
+  } catch { /* git 아님 */ }
+  try { return fs.realpathSync(dir); } catch { return dir; }
+}
+
+module.exports = {
+  describeOp, extractNumbers, formatContext, marksFile, loadMarks, saveMarks, resetMarks, projectRoot,
+};
