@@ -13,8 +13,10 @@
 | 6 | `agentLiveView.numberReferences` | 켜짐 | "#2"·"2번"을 에이전트에게 풀어 줌 | 질문 훅이 아무것도 붙이지 않음(번호는 그래도 새 요청 때 비움) |
 | 7 | `agentLiveView.agents.claudeCode` | 켜짐 | Claude Code 수정 보여 주기 | Claude Code 수정 알림을 버림 |
 | 8 | `agentLiveView.agents.codex` | 켜짐 | Codex 수정 보여 주기 | Codex 수정 알림을 버림 |
-| 9 | `agentLiveView.historyMaxRequests` | 100 | 요청 기록을 프로젝트마다 최근 몇 개까지 남길지 | — |
-| 10 | `agentLiveView.historyDays` | 15 | 요청 기록을 며칠까지 남길지. 개수와 기간 중 하나라도 넘으면 오래된 것부터 지움 | — |
+| 9 | `agentLiveView.historyMaxRequests` | 100 | 요청 기록: 프로젝트마다 최근 몇 개까지 남길지(1~1000) | — |
+| 10 | `agentLiveView.historyDays` | 15 | 요청 기록: 며칠까지 남길지(1~365). 개수와 기간 중 하나라도 넘으면 오래된 것부터 지움 | — |
+
+**기록 보관 설정:** 사이드바 위쪽 ⚙ 버튼을 누르면 설정창이 이 두 개만 보이게 열립니다. 바꾸면 바로 정리하고 사이드바 맨 위 안내문도 바뀝니다. 범위를 벗어난 값(설정 파일에 직접 넣은 값 포함)은 가장 가까운 끝값으로 씁니다.
 
 **`numberReferences`가 파일로도 저장되는 이유:** 질문 훅은 VS Code 밖(에이전트 프로세스)에서 돌기 때문에 VS Code 설정을 읽을 수 없습니다. 그래서 확장이 켜질 때와 설정이 바뀔 때 `~/.claude/agent-live-view/prefs.json`에 적어 두고, 훅이 그 파일을 읽습니다. 파일이 없으면 모두 켜진 것으로 봅니다.
 
@@ -36,5 +38,6 @@
 | `Agent Live View: 훅 등록 (Claude Code·Codex)` (`agentLiveView.registerHooks`) | 명령 팔레트, 처음 켤 때 알림 | 설치된 에이전트의 설정 파일에 훅을 넣음(이미 있으면 새것으로 바꿈) |
 | `Agent Live View: 훅 해제` (`agentLiveView.unregisterHooks`) | 명령 팔레트 | 우리 훅 항목과 기록 찾기 스킬만 지움 |
 | `Agent Live View 기록: 새로 고침` | 사이드바 위쪽 | 목록을 다시 그림 |
+| `Agent Live View 기록: 보관 설정` | 사이드바 위쪽 ⚙, 명령 팔레트 | 설정창을 기록 보관 설정 두 개만 보이게 엶 |
 | `Agent Live View 기록: 이 프로젝트 기록 지우기` / `모든 기록 지우기` | 사이드바 위쪽·"…", 명령 팔레트 | 확인을 받고 기록을 지움 |
 | 다시 보기·전 화면 보기·후 화면 보기·대화 열기·전후 비교 | 사이드바 요청·파일·번호 줄 | [동작](02-behavior.md#사이드바) 참고 |

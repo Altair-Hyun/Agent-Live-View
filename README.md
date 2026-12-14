@@ -49,7 +49,7 @@ Every request is kept in a sidebar (its own Activity Bar icon): session name, ti
 - **Diff** any file of the request, **resume the conversation** in a terminal (`claude --resume` / `codex resume`).
 - Agents can search it too: a small skill tells Claude Code and Codex to run `history.js list | search | show` when you mention an earlier change.
 
-Kept on your disk only, per project: the latest 100 requests, for 15 days (both adjustable).
+Kept on your disk only, per project: the latest 100 requests, for 15 days. Change both from the ⚙ button in the sidebar.
 
 ### 🧘 Stays out of your way
 - Your real files are never touched. The replay runs in a read-only view.
@@ -152,8 +152,8 @@ code --install-extension agent-live-view.vsix
 | `agentLiveView.numberReferences` | `true` | Tell the agent what "#2" / "2번" points to |
 | `agentLiveView.agents.claudeCode` | `true` | Show edits made by Claude Code |
 | `agentLiveView.agents.codex` | `true` | Show edits made by Codex |
-| `agentLiveView.historyMaxRequests` | `100` | Requests kept per project in the history |
-| `agentLiveView.historyDays` | `15` | Days requests are kept (whichever limit is hit first) |
+| `agentLiveView.historyMaxRequests` | `100` | Requests kept per project in the history (1–1000) |
+| `agentLiveView.historyDays` | `15` | Days requests are kept, 1–365 (whichever limit is hit first) |
 
 Every switch is a checkbox in VS Code Settings — search for `agentLiveView`.
 

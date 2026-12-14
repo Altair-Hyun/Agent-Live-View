@@ -87,6 +87,12 @@
         "command": "agentLiveView.history.diff",
         "title": "전·후 비교",
         "category": "Agent Live View 기록"
+      },
+      {
+        "command": "agentLiveView.history.settings",
+        "title": "보관 설정",
+        "category": "Agent Live View 기록",
+        "icon": "$(gear)"
       }
     ],
     "menus": {
@@ -133,6 +139,11 @@
           "command": "agentLiveView.history.clearProject",
           "when": "view == agentLiveView.history",
           "group": "navigation@2"
+        },
+        {
+          "command": "agentLiveView.history.settings",
+          "when": "view == agentLiveView.history",
+          "group": "navigation@3"
         },
         {
           "command": "agentLiveView.history.clearAll",
@@ -248,16 +259,20 @@
           "description": "Codex가 고친 것을 보여 준다."
         },
         "agentLiveView.historyMaxRequests": {
+          "order": 9,
           "type": "integer",
           "default": 100,
           "minimum": 1,
-          "markdownDescription": "요청 기록을 프로젝트마다 최근 몇 개까지 남길지."
+          "maximum": 1000,
+          "markdownDescription": "요청 기록: 프로젝트마다 최근 몇 개까지 남길지(1~1000). 넘으면 오래된 것부터 지웁니다."
         },
         "agentLiveView.historyDays": {
+          "order": 10,
           "type": "integer",
           "default": 15,
           "minimum": 1,
-          "markdownDescription": "요청 기록을 며칠까지 남길지. 개수와 기간 중 하나라도 넘으면 오래된 것부터 지웁니다."
+          "maximum": 365,
+          "markdownDescription": "요청 기록: 며칠까지 남길지(1~365). 개수와 기간 중 하나라도 넘으면 오래된 것부터 지웁니다."
         }
       }
     },

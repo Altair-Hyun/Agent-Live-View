@@ -152,6 +152,9 @@ function createHistoryView(context, deps) {
     view, emitter,
     vscode.workspace.registerTextDocumentContentProvider(BLOB_SCHEME, blobProvider),
     vscode.commands.registerCommand('agentLiveView.history.refresh', refresh),
+    // 설정창을 기록 보관 설정 두 개만 보이게 연다(글자 검색은 비슷한 다른 설정도 보여서 설정 ID로 거른다)
+    vscode.commands.registerCommand('agentLiveView.history.settings', () =>
+      vscode.commands.executeCommand('workbench.action.openSettings', '@id:agentLiveView.historyMaxRequests @id:agentLiveView.historyDays')),
     vscode.commands.registerCommand('agentLiveView.history.diff', async ({ rec, rel, line }) => {
       const f = rec.files[rel];
       const opts = line ? { selection: new vscode.Range(line - 1, 0, line - 1, 0) } : {};

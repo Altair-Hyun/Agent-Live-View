@@ -421,7 +421,14 @@ function recordMarks(root, change, ops, agentLabel, color) {
 const recorder = new history.Recorder();
 /** 요청 기록 사이드바(켜질 때 만든다) */
 let historyView = null;
-const historyLimits = () => ({ maxRequests: cfg().get('historyMaxRequests'), days: cfg().get('historyDays') });
+/** 설정값을 package.json에 적힌 범위(최소·최대) 안으로. settings.json에 직접 넣은 값도 막는다. */
+const SETTINGS = require('./package.json').contributes.configuration.properties;
+function setting(name) {
+  const def = SETTINGS[`agentLiveView.${name}`];
+  const n = Math.floor(Number(cfg().get(name)));
+  return Number.isFinite(n) ? Math.min(def.maximum, Math.max(def.minimum, n)) : def.default;
+}
+const historyLimits = () => ({ maxRequests: setting('historyMaxRequests'), days: setting('historyDays') });
 
 /** 프로젝트마다 다음 요청의 "전" 화면 후보: 새 질문 때 뜬 화면, 없으면 지난 요청의 "후" 화면 */
 const nextBefore = new Map();
