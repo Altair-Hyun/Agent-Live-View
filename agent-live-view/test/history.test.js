@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const H = require('../lib/history');
+const { projectRoot } = require('../lib/marks');
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -15,8 +16,10 @@ const DAY = 86_400_000;
 /** 임시 홈 + git 프로젝트 하나 */
 function setup() {
   const home = tmp('alv-hist-home-');
-  const root = tmp('alv-hist-proj-');
-  git(root, 'init', '-q');
+  const dir = tmp('alv-hist-proj-');
+  git(dir, 'init', '-q');
+  // 확장·찾기 명령과 같은 함수로 프로젝트 경로를 정한다(Windows의 짧은 이름 RUNNER~1 과 긴 이름을 맞춤)
+  const root = projectRoot(dir);
   fs.mkdirSync(path.join(root, 'src'));
   fs.writeFileSync(path.join(root, 'src', 'App.jsx'), 'a\nb\nc\n');
   git(root, 'add', '.');
