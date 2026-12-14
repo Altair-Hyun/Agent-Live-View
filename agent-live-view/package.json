@@ -26,6 +26,14 @@
         "title": "Agent Live View: 켜기/끄기"
       },
       {
+        "command": "agentLiveView.registerHooks",
+        "title": "Agent Live View: 훅 등록 (Claude Code·Codex)"
+      },
+      {
+        "command": "agentLiveView.unregisterHooks",
+        "title": "Agent Live View: 훅 해제"
+      },
+      {
         "command": "agentLiveView.openRealFile",
         "title": "실제 파일 열기",
         "icon": "$(go-to-file)"

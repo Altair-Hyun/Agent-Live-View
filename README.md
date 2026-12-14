@@ -69,7 +69,7 @@ No more "not that title, the button on the right…". Say the number, and the ag
 
 ```mermaid
 flowchart LR
-    A[Claude Code / Codex<br>edits a file] -->|PostToolUse hook| B[agent-live-view-edit.sh]
+    A[Claude Code / Codex<br>edits a file] -->|PostToolUse hook| B[edit-hook.js]
     B -->|event file| C[(~/.claude/agent-live-view/inbox)]
     C --> D[VS Code extension]
     D --> E[Agent pane<br>keystroke replay + highlight]
@@ -82,7 +82,7 @@ flowchart LR
 | Piece | Type | Role |
 |---|---|---|
 | `agent-live-view/` | VS Code extension | Replay, named cursor, highlight, relay server, numbered boxes |
-| `agent-live-view-edit.sh` | Edit hook (`PostToolUse`) | Tells the extension who changed which file, and how |
+| `agent-live-view/edit-hook.js` | Edit hook (`PostToolUse`) | Tells the extension who changed which file, and how |
 | `agent-live-view/prompt-hook.js` | Prompt hook (`UserPromptSubmit`) | Turns "#N" in your message into a precise location for the agent |
 
 <details>
@@ -99,86 +99,33 @@ flowchart LR
 
 ## ✦ Install
 
-**Requirements:** macOS · VS Code 1.90+ (the browser view needs a build with the integrated browser) · Node.js · `jq` `git` `curl` `lsof` · Claude Code or Codex running **inside** VS Code
+**Requirements:** macOS or Windows · VS Code 1.90+ (with the integrated browser) · [Node.js](https://nodejs.org/) · Claude Code (2.1.139+) or Codex running **inside** VS Code
 
-### 1 · Get it
+1. Grab `agent-live-view-*.vsix` from the [latest release](https://github.com/Altair-Hyun/Agent-Live-View/releases/latest), then in VS Code open Extensions → `···` → **Install from VSIX…**
+2. On first start it asks: **"Register the hooks?"** → click **등록 (Register)**. Missed it? Run **Agent Live View: 훅 등록** from the Command Palette.
+3. **Codex only:** trust the new hooks once with `/hooks`.
+4. Start a new agent session. That's it — hand your agent a task and watch.
 
-```bash
-git clone https://github.com/Altair-Hyun/Agent-Live-View.git ~/Lab/Agent-Live-View
-mkdir -p ~/.claude/hooks
-ln -s ~/Lab/Agent-Live-View/agent-live-view-edit.sh ~/.claude/hooks/agent-live-view-edit.sh
-ln -s ~/Lab/Agent-Live-View/agent-live-view        ~/.claude/hooks/agent-live-view
-```
+<details>
+<summary>What "Register" does</summary>
 
-> Symlinks instead of copies: one `git pull` keeps the hooks up to date.
-
-### 2 · Install the extension
-
-**Easiest:** grab `agent-live-view-*.vsix` from the [latest release](https://github.com/Altair-Hyun/Agent-Live-View/releases/latest), then in VS Code open Extensions → `···` → **Install from VSIX…**
-
-Or from the command line:
-
-```bash
-code --install-extension agent-live-view-0.3.2.vsix
-```
+- Copies the hook scripts to `~/.claude/agent-live-view/hooks/` (refreshed whenever the extension updates).
+- Adds two entries — an edit hook and a prompt hook — to `~/.claude/settings.json` (Claude Code) and `~/.codex/hooks.json` (Codex, or `$CODEX_HOME`), only for agents that are installed.
+- Leaves every other hook alone, never adds duplicates, and keeps the previous file as `.bak`.
+- Claude Code runs the hook as `node <script>` with no shell in between, so it behaves the same on macOS and Windows. Codex gets a `commandWindows` line for PowerShell.
+- **Agent Live View: 훅 해제** removes exactly those entries.
+</details>
 
 <details>
 <summary>Build it yourself</summary>
 
 ```bash
-cd ~/Lab/Agent-Live-View/agent-live-view
+git clone https://github.com/Altair-Hyun/Agent-Live-View.git
+cd Agent-Live-View/agent-live-view
 npx --yes @vscode/vsce package --skip-license --no-dependencies -o agent-live-view.vsix
 code --install-extension agent-live-view.vsix
 ```
 </details>
-
-### 3 · Register the hooks
-
-<details open>
-<summary><b>Claude Code</b> — <code>~/.claude/settings.json</code></summary>
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      { "matcher": "Edit|Write|MultiEdit",
-        "hooks": [{ "type": "command", "timeout": 10,
-          "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"" }] }
-    ],
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "timeout": 5,
-          "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
-    ]
-  }
-}
-```
-</details>
-
-<details>
-<summary><b>Codex</b> — <code>~/.codex/hooks.json</code></summary>
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      { "matcher": "^apply_patch$",
-        "hooks": [{ "type": "command", "timeout": 10,
-          "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"" }] }
-    ],
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "timeout": 5,
-          "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
-    ]
-  }
-}
-```
-
-Codex asks you to trust new hooks once (Settings → Hooks, or `/hooks`).
-</details>
-
-Already have hooks on the same event? Just add another entry to the array.
-
-**That's it.** Hand your agent a task and watch.
 
 ## ✦ Settings
 
@@ -206,25 +153,20 @@ Every switch is a checkbox in VS Code Settings — search for `agentLiveView`.
 - **Matching changes to elements is a best guess.** If the same text appears in several places, all of them get marked. Logic-only changes with nothing visible only show up in the list.
 - **The replay is a reenactment.** The file is already saved, so the browser may update before the replay finishes.
 - **The address bar shows the relay URL.** Its port changes whenever the extension restarts.
-- Tested on macOS only.
+- Checked by hand on macOS. Windows and Linux run the automated tests on every push; a hands-on Windows check is still to come.
 
 ## ✦ Development
 
 ```bash
-node --test agent-live-view/test/*.test.js   # extension: replay · numbers · relay (35 tests)
-bash agent-live-view-edit.test.sh            # edit hook (14 tests)
+node --test "agent-live-view/test/*.test.js"   # replay · numbers · relay · hooks (60 tests)
 ```
 
 No npm dependencies — just Node.js built-ins and the VS Code API.
 
 ## ✦ Uninstall
 
-```bash
-code --uninstall-extension altair.agent-live-view
-rm -rf ~/.claude/hooks/agent-live-view ~/.claude/hooks/agent-live-view-edit.sh ~/.claude/agent-live-view
-```
-
-Then remove the hook entries from `~/.claude/settings.json` and `~/.codex/hooks.json`.
+1. Run **Agent Live View: 훅 해제** from the Command Palette.
+2. Uninstall the extension, then delete `~/.claude/agent-live-view` if you like.
 
 ---
 

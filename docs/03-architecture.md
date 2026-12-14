@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-    A[Claude Code / Codex<br>파일 수정] -->|PostToolUse 훅| B[agent-live-view-edit.sh]
+    A[Claude Code / Codex<br>파일 수정] -->|PostToolUse 훅| B[edit-hook.js]
     B -->|수정 알림 JSON| C[(~/.claude/agent-live-view/inbox)]
     C -->|1초마다 확인| D[VS Code 확장]
     D --> E[에이전트 칸<br>타이핑 재생·강조·줄 번호]
@@ -22,24 +22,39 @@ flowchart LR
 
 | 파일 | 종류 | 역할 |
 |---|---|---|
-| `agent-live-view-edit.sh` | 수정 훅(bash) | 누가·어느 파일을·무엇으로 바꿨는지와, 화면 파일이면 개발 서버 주소를 전달 폴더에 남김 |
+| `agent-live-view/edit-hook.js` | 수정 훅(Node) | 누가·어느 파일을·무엇으로 바꿨는지와, 화면 파일이면 개발 서버 주소를 전달 폴더에 남김 |
 | `agent-live-view/prompt-hook.js` | 질문 훅(Node) | 질문 속 "#N"을 파일·줄·요소로 풀어 에이전트에게 붙이고, 그 프로젝트 번호를 비움 |
 | `agent-live-view/extension.js` | VS Code 확장 본체 | 전달 폴더 감시, 재생, 꾸밈, 칸 배치, 브라우저 열기, 번호 기록, 설정 반영 |
 | `agent-live-view/lib/replay.js` | 순수 함수 | 수정 알림 → 바뀌기 전·후 내용, diff → 지우기/치기 단계, 타이핑 계획 |
 | `agent-live-view/lib/marks.js` | 순수 함수 + 저장 | 바뀐 곳 설명(줄·선택자·글자), "#N" 해석, 문맥 문장, 번호·설정 파일 저장 |
 | `agent-live-view/lib/proxy.js` | 중계 서버 | HTML에 스크립트 한 줄 삽입, HMR(WebSocket) 그대로 통과, SSE로 번호 전송, 연결된 페이지 수 |
+| `agent-live-view/lib/devserver.js` | 개발 서버 찾기 | macOS·Linux는 `lsof`(포트를 연 프로세스의 작업 폴더), Windows는 PowerShell(포트를 연 프로세스의 실행 명령에 프로젝트 경로가 있는지) |
+| `agent-live-view/lib/hooks-setup.js` | 훅 등록·해제 | 훅 파일 복사, node 찾기, 설정 파일에 우리 항목만 더하고 빼기, 등록 상태 |
 | `agent-live-view/media/overlay.js` | 브라우저 스크립트 | 요소 찾기, 초록 네모·번호, "Changed this time" 목록 |
-| `agent-live-view-edit.test.sh` | 테스트 | 수정 훅 14개 |
-| `agent-live-view/test/*.test.js` | 테스트 | 재생·번호·중계 35개 |
+| `agent-live-view/test/*.test.js` | 테스트 | 재생·번호·중계·수정 훅·훅 등록 60개. GitHub Actions에서 macOS·Windows·Linux로 매번 실행 |
 
-## 수정 훅 (`agent-live-view-edit.sh`)
+## 수정 훅 (`edit-hook.js`)
 
 1. `AGENT_LIVE_VIEW_DISABLE`이 있으면 끝.
 2. VS Code·Cursor 안에서 돈 에이전트일 때만 동작(`TERM_PROGRAM=vscode`, `CLAUDE_CODE_ENTRYPOINT=claude-vscode`, `VSCODE_IPC_HOOK_CLI` 중 하나).
-3. 고친 파일 목록: `Edit`·`MultiEdit`·`Write`는 `file_path`, Codex `apply_patch`는 패치 본문의 `*** Update/Add File:`·`*** Move to:`.
-4. 화면 파일(`jsx tsx js ts mjs cjs vue svelte astro css scss sass less html htm mdx`)이면 개발 서버 주소를 찾음.
-5. 고친 파일의 현재 내용(스냅숏)을 모아 전달 파일을 씀. 임시 이름으로 쓴 뒤 옮겨서 반쯤 쓴 파일을 읽지 않게 함.
+3. 고친 파일 목록: `Edit`·`MultiEdit`·`Write`는 `file_path`, Codex `apply_patch`는 확장과 같은 패치 해석기(`parsePatch`)로 읽음(삭제 파일 제외). 경로는 절대 경로로 풀고 Windows 구분자로 맞춤.
+4. 화면 파일(`jsx tsx js ts mjs cjs vue svelte astro css scss sass less html htm mdx`)이면 개발 서버 주소를 찾음(`lib/devserver.js`).
+5. 고친 파일의 현재 내용(스냅숏)을 모아 전달 파일을 씀. 이름은 `13자리 밀리초-프로세스-난수.json`이라 시간 순으로 정렬되고, 임시 이름으로 쓴 뒤 옮겨서 반쯤 쓴 파일을 읽지 않게 함.
 6. 무엇이 실패해도 출력 없이 `exit 0`.
+
+## 훅 등록 (`lib/hooks-setup.js`)
+
+- **훅 파일 위치:** 확장이 켜질 때마다 `edit-hook.js`, `prompt-hook.js`와 그 훅이 쓰는 `lib/` 파일을 `~/.claude/agent-live-view/hooks/`에 복사합니다(내용이 같으면 건너뜀). 확장 설치 폴더는 버전마다 이름이 바뀌어서 그곳을 직접 가리키지 않습니다.
+- **Claude Code** `~/.claude/settings.json`:
+  ```json
+  { "type": "command", "command": "<node 경로>", "args": ["<홈>/.claude/agent-live-view/hooks/edit-hook.js"], "timeout": 10 }
+  ```
+  `args`가 있으면 셸 없이 실행 파일을 바로 띄웁니다(exec form, Claude Code 2.1.139 이상). 그래서 macOS·Windows 차이가 없습니다.
+- **Codex** `~/.codex/hooks.json`(또는 `$CODEX_HOME`): `command`는 `"<node>" "<훅>"`, Windows에서는 `commandWindows`에 `& "<node>" "<훅>"`(PowerShell은 따옴표 경로 앞에 `&`가 있어야 실행)을 더 적습니다.
+- **node 경로:** 등록할 때 PATH에서 찾은 `node`(Windows는 `node.exe`, 없으면 `Program Files\nodejs`)를 그대로 적습니다. 나중에 그 파일이 사라지면 확장이 켜질 때 "다시 등록"을 권합니다.
+- **우리 항목 알아보기:** 명령·인자에 `agent-live-view`가 들어 있는 항목. 다시 등록하면 이전 항목(옛 쉘 방식 포함)을 지우고 새로 넣으므로 겹치지 않습니다.
+- **안전장치:** 바꾸기 전 원본을 `.bak`으로 남기고, 임시 파일에 쓴 뒤 바꿔 넣습니다. JSON을 읽을 수 없는 파일은 건드리지 않습니다. 설정 폴더가 없는 에이전트는 건너뜁니다.
+- **등록 상태:** `none`(없음), `current`(지금 방식), `legacy`(옛 쉘 방식), `broken`(가리키는 node가 없음). 출력 창 "Agent Live View"에 켜질 때마다 적습니다.
 
 **수정 알림 형식(v1):**
 
@@ -67,13 +82,14 @@ flowchart LR
 
 ## 저장 위치
 
-모두 `~/.claude/agent-live-view/` 아래(`AGENT_LIVE_VIEW_HOME`으로 바꿀 수 있음). 폴더는 700, 파일은 600.
+모두 `~/.claude/agent-live-view/` 아래(Windows는 `%USERPROFILE%\.claude\agent-live-view`, 번호·설정 파일은 `AGENT_LIVE_VIEW_HOME`으로 바꿀 수 있음). macOS·Linux에서 폴더는 700, 파일은 600.
 
 | 경로 | 내용 | 수명 |
 |---|---|---|
 | `inbox/*.json` | 수정 알림(코드 일부 포함) | 확장이 읽는 즉시 지움. 남은 건 1분 뒤 지움 |
 | `marks/<프로젝트 경로 sha1 앞 16자>.json` | 이번 요청의 번호 목록(파일·줄·선택자·글자·에이전트·색) | 다음 질문 때 질문 훅이 지움 |
 | `prefs.json` | VS Code 밖 질문 훅이 읽을 켜기/끄기(`numberReferences`) | 설정이 바뀔 때마다 덮어씀 |
+| `hooks/` | 등록된 훅이 실행하는 파일(확장에서 복사) | 확장이 켜질 때마다 새것으로 맞춤 |
 
 ## 프로젝트 기준 폴더
 

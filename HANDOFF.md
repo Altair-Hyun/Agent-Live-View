@@ -33,12 +33,11 @@
     3. 올라간 뒤 다른 PC에서 `Agent Live View`로 검색되는지 확인한다.
   - 2026-12-14 확인: Marketplace에서 배포자 ID `altair`로 공개된 확장은 없었다(비어 있을 가능성이 높지만 확정은 아님).
   - 같은 표시 이름 "Agent Live View"(x2Network)가 이미 있다. 공식 문서에서 표시 이름이 겹치면 안 된다는 내용은 못 찾았다. 확장은 `altair.agent-live-view`로 구분되니 올라갈 가능성이 높지만 가설이다. 거절되면 표시 이름을 바꾼다.
-  - 다른 PC에서도 훅 등록은 여전히 따로 해야 한다(아래 "훅 자동 등록" 참고).
+  - 다른 PC에서는 확장을 설치하고 "훅 등록"만 누르면 된다.
 - **릴리스 만들 때:** `vsce`는 확장 폴더 안의 README만 읽는다. 루트 README를 `agent-live-view/README.md`로 잠깐 복사해 패키징하고 바로 지운다(그 경로는 `.gitignore`에 있음). 이미지·링크 경로는 `--baseImagesUrl`·`--baseContentUrl`로 GitHub 주소를 붙인다.
 
 ## 3. 기능
 
-- **Windows:** 수정 훅 `agent-live-view-edit.sh`는 bash 스크립트라 Windows에서 그대로는 안 될 수 있다. 확인하지 않았다.
+- **Windows 실제 확인:** 훅·등록·경로는 JS로 바뀌었고 GitHub Actions가 Windows에서 테스트를 돌린다. Windows PC의 VS Code에서 재생·브라우저·개발 서버 찾기(PowerShell)를 직접 확인해야 한다.
 - **Codex 실제 확인:** 훅은 등록돼 있지만 Codex에서 실제로 돌려 보지 못했다. 처음 한 번 `/hooks`에서 신뢰해야 한다.
-- **훅 자동 등록:** 확장이 처음 켜질 때 "훅을 등록할까요?"라고 묻고 직접 등록하면, 다른 사람은 확장 하나만 설치하면 된다.
 - **번호 줄 번호가 밀림:** 같은 요청 안에서 뒤에 고친 내용 때문에 앞 번호의 줄 번호가 밀릴 수 있다(가설, 확인 안 함).

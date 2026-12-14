@@ -31,3 +31,5 @@
 |---|---|---|
 | `Agent Live View: 켜기/끄기` (`agentLiveView.toggle`) | 명령 팔레트, 상태 표시줄 버튼 | `enabled`를 뒤집음 |
 | `실제 파일 열기` (`agentLiveView.openRealFile`) | 재생 탭 오른쪽 위 아이콘, 명령 팔레트 | 지금 재생 탭의 실제 파일을 같은 줄로 엶 |
+| `Agent Live View: 훅 등록 (Claude Code·Codex)` (`agentLiveView.registerHooks`) | 명령 팔레트, 처음 켤 때 알림 | 설치된 에이전트의 설정 파일에 훅을 넣음(이미 있으면 새것으로 바꿈) |
+| `Agent Live View: 훅 해제` (`agentLiveView.unregisterHooks`) | 명령 팔레트 | 우리 훅 항목만 지움 |

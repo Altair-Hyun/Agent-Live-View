@@ -194,5 +194,5 @@ function projectRoot(dir) {
 
 module.exports = {
   describeOp, extractNumbers, formatContext, marksFile, loadMarks, saveMarks, resetMarks, projectRoot,
-  loadPrefs, savePrefs,
+  loadPrefs, savePrefs, writeJsonAtomic,
 };

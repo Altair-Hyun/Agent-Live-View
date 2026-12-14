@@ -13,6 +13,7 @@ const path = require('path');
 const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib/replay');
 const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs } = require('./lib/marks');
 const { createProxy } = require('./lib/proxy');
+const hookSetup = require('./lib/hooks-setup');
 
 const SCHEME = 'agent-live-view';
 const INBOX = path.join(os.homedir(), '.claude', 'agent-live-view', 'inbox');
@@ -24,6 +25,7 @@ const agentOn = (agent) => !AGENT_SETTINGS[agent] || cfg().get(AGENT_SETTINGS[ag
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 let log;
+let extensionPath = '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const cfg = () => vscode.workspace.getConfiguration('agentLiveView');
 const norm = (s) => (typeof s === 'string' ? s.replace(/\r\n/g, '\n') : s);
@@ -47,7 +49,9 @@ const provider = {
 };
 
 function virtualUri(file, agent) {
-  return vscode.Uri.from({ scheme: SCHEME, path: `${file} · ${agent}` });
+  // Windows 경로(C:\a\b)는 /C:/a/b 로 바꿔야 탭 이름이 파일 이름만 나온다
+  const p = process.platform === 'win32' ? `/${file.replace(/\\/g, '/')}` : file;
+  return vscode.Uri.from({ scheme: SCHEME, path: `${p} · ${agent}` });
 }
 
 /** 가상 문서 내용을 바꾸고, 편집기에 실제로 반영될 때까지(최대 400ms) 기다린다. */
@@ -571,6 +575,69 @@ async function pump() {
   }
 }
 
+// ───────────────────────── 훅 등록 ─────────────────────────
+const NODE_URL = 'https://nodejs.org/';
+
+/** 훅 파일을 ~/.claude/agent-live-view/hooks 로 복사(확장이 업데이트되면 훅도 같이 새것이 된다) */
+function syncHookFiles() {
+  try {
+    const n = hookSetup.installHookFiles(extensionPath);
+    if (n) log.appendLine(`훅 파일 ${n}개 갱신: ${hookSetup.hooksHome()}`);
+  } catch (e) { log.appendLine(`훅 파일 복사 실패: ${e.message}`); }
+}
+
+async function registerHooks() {
+  const node = hookSetup.findNode();
+  if (!node) {
+    const pick = await vscode.window.showErrorMessage('Agent Live View: Node.js를 찾을 수 없습니다. Node.js를 설치한 뒤 다시 등록해 주세요.', 'Node.js 받기');
+    if (pick) vscode.env.openExternal(vscode.Uri.parse(NODE_URL));
+    return;
+  }
+  syncHookFiles();
+  const r = hookSetup.register({ node });
+  for (const x of r) log.appendLine(`훅 등록 ${x.agent}: ${x.ok ? '완료' : `실패(${x.error})`} — ${x.file}`);
+  if (!r.length) {
+    vscode.window.showWarningMessage('Agent Live View: Claude Code·Codex 설정 폴더(~/.claude, ~/.codex)를 찾지 못했습니다. 에이전트를 한 번 실행한 뒤 다시 등록해 주세요.');
+    return;
+  }
+  const ok = r.filter((x) => x.ok).map((x) => x.agent);
+  const bad = r.filter((x) => !x.ok);
+  if (ok.length) {
+    const codex = ok.includes('Codex') ? ' Codex는 처음 한 번 /hooks에서 신뢰해 주세요.' : '';
+    vscode.window.showInformationMessage(`Agent Live View: 훅을 등록했습니다(${ok.join(', ')}). 새로 시작한 에이전트 세션부터 적용됩니다.${codex}`);
+  }
+  if (bad.length) {
+    vscode.window.showErrorMessage(`Agent Live View: ${bad.map((x) => x.agent).join(', ')} 설정 파일을 읽을 수 없어 건드리지 않았습니다. 출력 창의 Agent Live View를 확인해 주세요.`);
+  }
+}
+
+async function unregisterHooks() {
+  const r = hookSetup.unregister();
+  for (const x of r) log.appendLine(`훅 해제 ${x.agent}: ${x.error ? `실패(${x.error})` : `${x.removed}개 지움`} — ${x.file}`);
+  const n = r.reduce((a, x) => a + x.removed, 0);
+  vscode.window.showInformationMessage(n ? `Agent Live View: 훅을 해제했습니다(${n}개).` : 'Agent Live View: 등록된 훅이 없습니다.');
+}
+
+/** 켜질 때: 등록 상태를 보고, 처음이면 등록을 묻고, 고장 났으면 다시 등록을 권한다 */
+async function checkHooks(context) {
+  let st;
+  try { st = hookSetup.status(); } catch (e) { log.appendLine(`훅 상태 확인 실패: ${e.message}`); return; }
+  for (const t of st) log.appendLine(`훅 상태 ${t.agent}: ${t.state}`);
+  if (!st.length) return;
+  if (st.some((t) => t.state === 'broken')) {
+    const pick = await vscode.window.showWarningMessage('Agent Live View: 훅이 가리키는 Node.js를 찾을 수 없습니다. 다시 등록할까요?', '다시 등록');
+    if (pick) await registerHooks();
+    return;
+  }
+  if (st.every((t) => t.state === 'none') && !context.globalState.get('hooksAsked')) {
+    await context.globalState.update('hooksAsked', true);
+    const agents = st.map((t) => t.agent).join('·');
+    const pick = await vscode.window.showInformationMessage(
+      `Agent Live View: ${agents}가 파일을 고칠 때 알려 주는 훅을 등록할까요? 설정 파일에 항목만 더하고, 원본은 .bak으로 남깁니다.`, '등록', '나중에');
+    if (pick === '등록') await registerHooks();
+  }
+}
+
 // ───────────────────────── 설정 ─────────────────────────
 /** VS Code 밖에서 도는 질문 훅이 읽도록 켜기/끄기 값을 파일로 적어 둔다 */
 function syncPrefs() {
@@ -593,6 +660,7 @@ function onConfigChange(e) {
 // ───────────────────────── 시작 ─────────────────────────
 function activate(context) {
   log = vscode.window.createOutputChannel('Agent Live View');
+  extensionPath = context.extensionPath;
   fs.mkdirSync(INBOX, { recursive: true, mode: 0o700 });
 
   status.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
@@ -621,6 +689,8 @@ function activate(context) {
       real.selection = new vscode.Selection(p, p);
       real.revealRange(new vscode.Range(p, p), vscode.TextEditorRevealType.InCenter);
     }),
+    vscode.commands.registerCommand('agentLiveView.registerHooks', registerHooks),
+    vscode.commands.registerCommand('agentLiveView.unregisterHooks', unregisterHooks),
     vscode.workspace.onDidChangeConfiguration(onConfigChange),
     vscode.window.tabGroups.onDidChangeTabs(forgetClosedDocs),
     vscode.window.onDidChangeVisibleTextEditors(reapplyBadges),
@@ -632,6 +702,8 @@ function activate(context) {
     { dispose: () => { for (const p of proxies.values()) p.proxy.close(); } },
   );
   syncPrefs();
+  syncHookFiles();
+  checkHooks(context);
   log.appendLine(`시작: ${INBOX} 감시`);
   scanInbox();
 }
