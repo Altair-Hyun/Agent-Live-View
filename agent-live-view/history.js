@@ -11,12 +11,6 @@ const { diffLines } = require('./lib/replay');
 
 const CONTEXT = 2; // 바뀐 줄 앞뒤로 보여 줄 줄 수(사람이 읽기 위한 출력 형식)
 
-function fmtTime(ts) {
-  const d = new Date(ts);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 function commitText(rec, rel) {
   const c = rec.commits && rec.commits[rel];
   return c ? `commit ${c.hash.slice(0, 7)} "${c.subject}"` : 'uncommitted (커밋 전)';
@@ -24,7 +18,7 @@ function commitText(rec, rel) {
 
 function summary(rec) {
   const name = H.sessionName(rec);
-  const lines = [`${rec.id}  ${fmtTime(rec.startedAt)}  ${rec.agent}${name ? ` · ${name}` : ''}  (${path.basename(rec.root)})`];
+  const lines = [`${rec.id}  ${H.fmtTime(rec.startedAt)}  ${rec.agent}${name ? ` · ${name}` : ''}  (${path.basename(rec.root)})`];
   for (const [rel, f] of Object.entries(rec.files)) {
     const marks = f.marks.map((m) => `#${m.n} ${m.line} ${m.label}`).join(' | ');
     lines.push(`  ${rel} +${f.added} -${f.removed}  ${commitText(rec, rel)}${marks ? `  ${marks}` : ''}`);

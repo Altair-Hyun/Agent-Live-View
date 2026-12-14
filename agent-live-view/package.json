@@ -40,6 +40,53 @@
         "command": "agentLiveView.openRealFile",
         "title": "실제 파일 열기",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "agentLiveView.history.refresh",
+        "title": "새로 고침",
+        "category": "Agent Live View 기록",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agentLiveView.history.clearProject",
+        "title": "이 프로젝트 기록 지우기",
+        "category": "Agent Live View 기록",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "agentLiveView.history.clearAll",
+        "title": "모든 기록 지우기",
+        "category": "Agent Live View 기록",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "agentLiveView.history.replay",
+        "title": "다시 보기 (새 탭에서 재생)",
+        "category": "Agent Live View 기록",
+        "icon": "$(play)"
+      },
+      {
+        "command": "agentLiveView.history.resume",
+        "title": "대화 열기 (터미널에서 이어 가기)",
+        "category": "Agent Live View 기록",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "agentLiveView.history.screenBefore",
+        "title": "전 화면 보기",
+        "category": "Agent Live View 기록",
+        "icon": "$(history)"
+      },
+      {
+        "command": "agentLiveView.history.screenAfter",
+        "title": "후 화면 보기",
+        "category": "Agent Live View 기록",
+        "icon": "$(device-desktop)"
+      },
+      {
+        "command": "agentLiveView.history.diff",
+        "title": "전·후 비교",
+        "category": "Agent Live View 기록"
       }
     ],
     "menus": {
@@ -54,6 +101,90 @@
         {
           "command": "agentLiveView.openRealFile",
           "when": "resourceScheme == agent-live-view"
+        },
+        {
+          "command": "agentLiveView.history.replay",
+          "when": "false"
+        },
+        {
+          "command": "agentLiveView.history.resume",
+          "when": "false"
+        },
+        {
+          "command": "agentLiveView.history.screenBefore",
+          "when": "false"
+        },
+        {
+          "command": "agentLiveView.history.screenAfter",
+          "when": "false"
+        },
+        {
+          "command": "agentLiveView.history.diff",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "agentLiveView.history.refresh",
+          "when": "view == agentLiveView.history",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentLiveView.history.clearProject",
+          "when": "view == agentLiveView.history",
+          "group": "navigation@2"
+        },
+        {
+          "command": "agentLiveView.history.clearAll",
+          "when": "view == agentLiveView.history",
+          "group": "9_clear"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agentLiveView.history.replay",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentLiveView.history.screenBefore",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/ && viewItem =~ /;before/",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentLiveView.history.screenAfter",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/ && viewItem =~ /;after/",
+          "group": "inline@3"
+        },
+        {
+          "command": "agentLiveView.history.resume",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/ && viewItem =~ /;session/",
+          "group": "inline@4"
+        },
+        {
+          "command": "agentLiveView.history.replay",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "agentLiveView.history.screenBefore",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/ && viewItem =~ /;before/",
+          "group": "1_open@2"
+        },
+        {
+          "command": "agentLiveView.history.screenAfter",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/ && viewItem =~ /;after/",
+          "group": "1_open@3"
+        },
+        {
+          "command": "agentLiveView.history.resume",
+          "when": "view == agentLiveView.history && viewItem =~ /^request/ && viewItem =~ /;session/",
+          "group": "1_open@4"
+        },
+        {
+          "command": "agentLiveView.history.clearProject",
+          "when": "view == agentLiveView.history && viewItem == project",
+          "group": "9_clear"
         }
       ]
     },
@@ -129,6 +260,23 @@
           "markdownDescription": "요청 기록을 며칠까지 남길지. 개수와 기간 중 하나라도 넘으면 오래된 것부터 지웁니다."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentLiveViewHistory",
+          "title": "Agent Live View 기록",
+          "icon": "media/history.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentLiveViewHistory": [
+        {
+          "id": "agentLiveView.history",
+          "name": "요청 기록"
+        }
+      ]
     }
   }
 }

@@ -13,6 +13,7 @@ const path = require('path');
 const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib/replay');
 const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs, markAlive } = require('./lib/marks');
 const history = require('./lib/history');
+const { createHistoryView } = require('./history-view');
 const { createProxy } = require('./lib/proxy');
 const hookSetup = require('./lib/hooks-setup');
 
@@ -40,6 +41,8 @@ const realFileOf = new Map();
 const rootOf = new Map();
 /** 새 요청이 시작된 프로젝트: 그 프로젝트의 다음 첫 수정 때 지난 요청의 재생 탭을 닫는다 */
 const staleRoots = new Set();
+/** 지난 요청 다시 보기 탭: 지금 번호를 붙이지 않는다(그때의 번호와 다르므로) */
+const replayDocs = new Set();
 /** 파일별 마지막으로 보여 준 최종 내용(Write에 원본이 없을 때의 시작점) */
 const lastShown = new Map();
 const changeEmitter = new vscode.EventEmitter();
@@ -219,7 +222,7 @@ function homeColumn() {
   return vscode.ViewColumn.Beside;
 }
 
-async function showAgentDoc(uri, languageId, root) {
+async function showAgentDoc(uri, languageId, root, { replay = false } = {}) {
   const doc = await vscode.workspace.openTextDocument(uri);
   if (languageId && doc.languageId !== languageId) {
     try { await vscode.languages.setTextDocumentLanguage(doc, languageId); } catch { /* 없는 언어면 그대로 */ }
@@ -228,7 +231,8 @@ async function showAgentDoc(uri, languageId, root) {
   const viewColumn = g ? g.viewColumn : homeColumn();
   // 고정 탭으로 연다: 한 요청에서 고친 파일이 에이전트 칸에 탭으로 쌓인다.
   const ed = await vscode.window.showTextDocument(doc, { viewColumn, preserveFocus: true, preview: false });
-  const newRequest = staleRoots.delete(root);
+  // 지난 요청 다시 보기는 "새 요청" 표시를 쓰지 않는다: 다음 실제 수정 때 지난 탭과 함께 닫히게
+  const newRequest = !replay && staleRoots.delete(root);
   await closeOtherAgentTabs(uri, ed.viewColumn, (u) => {
     const r = rootOf.get(u.toString());
     return !r || (newRequest && r === root); // 프로젝트를 모르는 탭(창을 다시 불러온 뒤 빈 탭)이나 지난 요청 탭
@@ -262,7 +266,7 @@ function forgetClosedDocs(e) {
   for (const t of e.closed) {
     const u = agentUriOf(t);
     if (!u || open.has(u.toString())) continue;
-    contents.delete(u.toString()); realFileOf.delete(u.toString()); rootOf.delete(u.toString());
+    contents.delete(u.toString()); realFileOf.delete(u.toString()); rootOf.delete(u.toString()); replayDocs.delete(u.toString());
   }
 }
 
@@ -271,7 +275,7 @@ function reapplyBadges(editors) {
   if (!cfg().get('numberBadges')) return;
   for (const ed of editors) {
     const key = ed.document.uri.toString();
-    if (ed.document.uri.scheme === SCHEME && rootOf.has(key)) applyCodeBadges(ed.document.uri, realFileOf.get(key), rootOf.get(key));
+    if (ed.document.uri.scheme === SCHEME && rootOf.has(key) && !replayDocs.has(key)) applyCodeBadges(ed.document.uri, realFileOf.get(key), rootOf.get(key));
   }
 }
 
@@ -415,6 +419,8 @@ function recordMarks(root, change, ops, agentLabel, color) {
 
 // ───────────────────────── 요청 기록 ─────────────────────────
 const recorder = new history.Recorder();
+/** 요청 기록 사이드바(켜질 때 만든다) */
+let historyView = null;
 const historyLimits = () => ({ maxRequests: cfg().get('historyMaxRequests'), days: cfg().get('historyDays') });
 
 /** 프로젝트마다 다음 요청의 "전" 화면 후보: 새 질문 때 뜬 화면, 없으면 지난 요청의 "후" 화면 */
@@ -427,6 +433,7 @@ function recordHistory(ev, change, root, marks) {
     try { preview = ev.preview_url ? new URL(ev.preview_url).origin : null; } catch { /* 주소 아님 */ }
     const rec = recorder.record({ root, agent: ev.agent || 'Agent', session: ev.session, file: change.file, before: change.before, after: change.after, marks, ts: ev.ts || Date.now(), preview });
     if (!rec.screens.before && nextBefore.has(root)) { recorder.setScreen(rec, 'before', nextBefore.get(root)); nextBefore.delete(root); }
+    if (historyView) historyView.refresh();
   } catch (e) { log.appendLine(`기록 오류: ${e.message}`); }
 }
 
@@ -441,7 +448,11 @@ function onSnapshot(origin, snap) {
     if (kind === 'before') { nextBefore.set(root, id); return; }
     const rec = recorder.latest(root);
     if (!rec) return;
-    if (rec.screens.after !== id) { recorder.setScreen(rec, 'after', id); log.appendLine(`화면 저장: ${Math.round(data.html.length / 1024)}KB`); }
+    if (rec.screens.after !== id) {
+      recorder.setScreen(rec, 'after', id);
+      log.appendLine(`화면 저장: ${Math.round(data.html.length / 1024)}KB`);
+      if (historyView) historyView.refresh();
+    }
     nextBefore.set(root, id); // 새 질문 때 화면을 못 뜨면 이 "후"가 다음 요청의 "전"
   } catch (e) { log.appendLine(`화면 저장 오류: ${e.message}`); }
 }
@@ -458,11 +469,28 @@ function getScreen(key) {
   return { snap: JSON.parse(text), marks };
 }
 
+/** 사이드바에서 연 저장 화면의 주소(그 요청의 개발 서버 중계 주소 아래) */
+async function screenUrl(rec, kind) {
+  if (!rec.preview) return null;
+  try { return `${(await ensureProxy(rec.preview, rec.root)).origin}/__agent_live_view__/screen/${encodeURIComponent(rec.id)}/${kind}`; } catch { return null; }
+}
+
+/** 지난 요청을 새 탭에서 다시 재생한다(실시간 재생과 같은 줄에 선다). 번호·브라우저·기록은 건드리지 않는다. */
+function replayRequest(rec) {
+  const dir = history.projectDir(rec.root);
+  const changes = Object.entries(rec.files).map(([rel, f]) => ({
+    file: path.join(rec.root, ...rel.split('/')),
+    before: history.readBlob(dir, f.before) ?? '', after: history.readBlob(dir, f.after) ?? '',
+  }));
+  queue.push({ replay: true, agent: rec.agent, label: `${history.fmtTime(rec.startedAt).slice(5, 10)} 다시 보기`, changes, tool: '다시 보기' });
+  pump();
+}
+
 /** 보관 기준(개수·기간)을 넘은 기록을 지운다 */
 function pruneHistory(root) {
   try {
     const n = root ? history.prune(root, historyLimits()) : history.pruneAll(historyLimits());
-    if (n) log.appendLine(`기록 정리: ${n}개 지움`);
+    if (n) { log.appendLine(`기록 정리: ${n}개 지움`); if (historyView) historyView.refresh(); }
   } catch (e) { log.appendLine(`기록 정리 오류: ${e.message}`); }
 }
 
@@ -493,9 +521,11 @@ function idleStatus() {
 async function playChange(ev, change, backlog) {
   const agent = ev.agent || 'Agent';
   const label = ev.subagent ? `${agent} · ${ev.subagent}` : agent;
-  const uri = virtualUri(change.file, agent);
+  const replay = !!ev.replay;
+  const uri = virtualUri(change.file, replay ? ev.label : agent);
   const key = uri.toString();
   realFileOf.set(key, change.file);
+  if (replay) replayDocs.add(key);
   const root = projectRoot(path.dirname(change.file));
   rootOf.set(key, root);
 
@@ -505,11 +535,13 @@ async function playChange(ev, change, backlog) {
 
   let languageId;
   try { languageId = (await vscode.workspace.openTextDocument(vscode.Uri.file(change.file))).languageId; } catch { /* 없으면 일반 글 */ }
-  await showAgentDoc(uri, languageId, root);
-  if (ev.preview_url) await ensureBrowser(ev.preview_url, uri, root);
-  // The browser updates right away through the dev server (HMR), so numbers go out before the replay
-  const fresh = recordMarks(root, change, ops, label, AGENT_COLORS[agent] || '#A855F7');
-  if (ops.length) recordHistory(ev, change, root, fresh);
+  await showAgentDoc(uri, languageId, root, { replay });
+  if (!replay) {
+    if (ev.preview_url) await ensureBrowser(ev.preview_url, uri, root);
+    // The browser updates right away through the dev server (HMR), so numbers go out before the replay
+    const fresh = recordMarks(root, change, ops, label, AGENT_COLORS[agent] || '#A855F7');
+    if (ops.length) recordHistory(ev, change, root, fresh);
+  }
 
   status.set(`$(loading~spin) ${label} 입력 중…`, `${path.basename(change.file)} 재생 중`);
   const speed = 1 + backlog;                       // 밀려 있으면 빨리 따라잡는다
@@ -562,11 +594,11 @@ async function playChange(ev, change, backlog) {
     const ed = editorFor(uri);
     if (ed) follow(ed, ops[0].at, after);
   }
-  lastShown.set(change.file, after);
+  if (!replay) lastShown.set(change.file, after);
   const ranges = insertedRanges(ops);
   if (!ranges.length && ops.length) ranges.push([ops[0].at, ops[0].at]); // 지우기만 했으면 그 자리 줄
   setTimeout(() => clearCaret(uri, agent, label), 900);
-  if (cfg().get('numberBadges')) applyCodeBadges(uri, change.file, root);
+  if (!replay && cfg().get('numberBadges')) applyCodeBadges(uri, change.file, root);
   highlight(uri, ranges, after, cfg().get('highlightSeconds')); // 기다리지 않음: 다음 재생과 겹쳐도 됨
   idleStatus();
 }
@@ -621,7 +653,7 @@ async function pump() {
   try {
     while (queue.length) {
       const ev = queue.shift();
-      const changes = changesFromEvent(ev, { previous: (f) => lastShown.get(f) })
+      const changes = ev.replay ? ev.changes : changesFromEvent(ev, { previous: (f) => lastShown.get(f) })
         .filter((c) => ownsFile(c.file));
       log.appendLine(`${ev.agent}${ev.subagent ? `·${ev.subagent}` : ''} ${ev.tool}: ${changes.map((c) => path.basename(c.file)).join(', ')}`);
       for (const c of changes) await playChange(ev, c, queue.length);
@@ -713,6 +745,10 @@ function onConfigChange(e) {
     for (const root of knownRoots) {
       broadcast(root, on ? { type: 'marks', marks: loadMarks(root), flash: [] } : { type: 'reset' });
     }
+  }  // 보관 기준을 바꾸면 바로 정리하고 사이드바 안내문도 새로
+  if (e.affectsConfiguration('agentLiveView.historyMaxRequests') || e.affectsConfiguration('agentLiveView.historyDays')) {
+    pruneHistory(null);
+    if (historyView) historyView.refresh();
   }
 }
 
@@ -761,6 +797,7 @@ function activate(context) {
     { dispose: () => { for (const p of proxies.values()) p.proxy.close(); } },
   );
   context.subscriptions.push({ dispose: markAlive() }); // 꺼질 때(끄기·제거·창 닫기) 표시를 지운다
+  historyView = createHistoryView(context, { log, replay: replayRequest, screenUrl, limits: historyLimits });
   syncPrefs();
   syncHookFiles();
   checkHooks(context);

@@ -285,6 +285,20 @@ function sessionName(rec, env = process.env) {
 
 function parse(l) { try { return JSON.parse(l); } catch { return null; } }
 
+// ── 보여 주기(찾기 명령·사이드바 공용) ──
+/** 2026-12-14 20:31 (현지 시각) */
+function fmtTime(ts) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 요청 전체의 파일 수와 늘어난·줄어든 줄 수 */
+function totals(rec) {
+  const fs_ = Object.values(rec.files || {});
+  return { files: fs_.length, added: fs_.reduce((n, f) => n + (f.added || 0), 0), removed: fs_.reduce((n, f) => n + (f.removed || 0), 0) };
+}
+
 // ── 찾기 ──
 /** 낱말이 모두 들어간 요청(세션 이름·에이전트·파일·번호 설명·커밋 메시지에서) */
 function search(words, { root, home, env } = {}) {
@@ -303,5 +317,5 @@ function search(words, { root, home, env } = {}) {
 
 module.exports = {
   historyDir, projectDir, gitBlobId, putBlob, readBlob, countLines, Recorder, save, list, projects, find,
-  prune, pruneAll, clear, stats, findCommit, resolveCommits, sessionName, search,
+  prune, pruneAll, clear, stats, findCommit, resolveCommits, sessionName, search, fmtTime, totals,
 };

@@ -160,3 +160,9 @@ test('찾기 명령(history.js): list·search·show', async () => {
   assert.match(shown, /^\+결제하기$/m);
   assert.match(shown, /uncommitted|커밋 전/);
 });
+
+test('보여 주기 도우미: 시각과 요청 합계', () => {
+  assert.match(H.fmtTime(Date.now()), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.deepStrictEqual(H.totals({ files: { a: { added: 2, removed: 1 }, b: { added: 3, removed: 0 } } }), { files: 2, added: 5, removed: 1 });
+  assert.deepStrictEqual(H.totals({}), { files: 0, added: 0, removed: 0 });
+});
