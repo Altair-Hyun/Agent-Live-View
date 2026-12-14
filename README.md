@@ -119,7 +119,7 @@ ln -s ~/Lab/Agent-Live-View/agent-live-view        ~/.claude/hooks/agent-live-vi
 Or from the command line:
 
 ```bash
-code --install-extension agent-live-view-0.3.1.vsix
+code --install-extension agent-live-view-0.3.2.vsix
 ```
 
 <details>
