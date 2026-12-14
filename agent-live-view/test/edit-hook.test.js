@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { parseLsofListen, parseWinListen, commandInRoot } = require('../lib/devserver');
+const { markAlive } = require('../lib/marks');
 
 const HOOK = path.join(__dirname, '..', 'edit-hook.js');
 const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-hook-')));
@@ -18,6 +19,9 @@ fs.writeFileSync(path.join(P, 'src', 'App.tsx'), 'line one\nconst title = "Hello
 fs.writeFileSync(path.join(P, 'src', 'new.ts'), 'a\nb\nnew text here\n');
 fs.writeFileSync(path.join(P, 'docs', 'notes.md'), '# doc\nhello\n');
 test.after(() => fs.rmSync(T, { recursive: true, force: true }));
+// 확장이 켜져 있는 것처럼: 이 테스트 프로세스를 '켜짐'으로 표시한다
+const HOME = path.join(T, 'home');
+const unmark = markAlive(HOME);
 
 const APP = path.join(P, 'src', 'App.tsx');
 // 편집기 판단용 변수는 지운 뒤 필요한 것만 넣는다(테스트를 VS Code 터미널에서 돌려도 같게)
@@ -29,7 +33,7 @@ function fire(input, env = {}) {
   fs.rmSync(INBOX, { recursive: true, force: true });
   const r = spawnSync(process.execPath, [HOOK], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
-    env: { ...BASE_ENV, AGENT_LIVE_VIEW_INBOX: INBOX, ...env },
+    env: { ...BASE_ENV, AGENT_LIVE_VIEW_INBOX: INBOX, AGENT_LIVE_VIEW_HOME: HOME, ...env },
     encoding: 'utf8',
     timeout: 20000,
   });
@@ -152,4 +156,16 @@ test('개발 서버 찾기: lsof·PowerShell 출력 해석과 Windows 경로 비
     [{ host: '127.0.0.1', port: 5173, cmd: 'node C:\\proj\\node_modules\\vite\\bin\\vite.js' }, { host: 'localhost', port: 135, cmd: '' }]);
   assert.ok(commandInRoot('"C:\\Program Files\\nodejs\\node.exe" c:\\Proj\\node_modules\\vite\\bin\\vite.js', 'C:\\proj'));
   assert.ok(!commandInRoot('node C:\\project2\\server.js', 'C:\\proj'));
+});
+
+test('확장이 꺼져 있으면(켜짐 표시 없음·죽은 프로세스뿐) 아무것도 쓰지 않는다', () => {
+  unmark();
+  assert.strictEqual(fire(EDIT, VS).names.length, 0, '켜짐 표시가 없음');
+  // 비정상 종료로 남은 표시: 이미 끝난 프로세스 번호
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout;
+  markAlive(HOME, Number(dead));
+  assert.strictEqual(fire(EDIT, VS).names.length, 0, '죽은 프로세스의 표시');
+  assert.ok(!fs.existsSync(path.join(HOME, 'alive', dead)), '죽은 표시는 훅이 지운다');
+  markAlive(HOME);
+  assert.strictEqual(fire(EDIT, VS).events.length, 1, '다시 켜지면 쓴다');
 });

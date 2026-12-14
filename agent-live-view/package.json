@@ -16,6 +16,9 @@
     "vscode": "^1.90.0"
   },
   "main": "./extension.js",
+  "scripts": {
+    "vscode:uninstall": "node ./uninstall.js"
+  },
   "activationEvents": [
     "onStartupFinished"
   ],

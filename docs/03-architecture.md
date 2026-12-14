@@ -30,13 +30,15 @@ flowchart LR
 | `agent-live-view/lib/proxy.js` | 중계 서버 | HTML에 스크립트 한 줄 삽입, HMR(WebSocket) 그대로 통과, SSE로 번호 전송, 연결된 페이지 수 |
 | `agent-live-view/lib/devserver.js` | 개발 서버 찾기 | macOS·Linux는 `lsof`(포트를 연 프로세스의 작업 폴더), Windows는 PowerShell(포트를 연 프로세스의 실행 명령에 프로젝트 경로가 있는지) |
 | `agent-live-view/lib/hooks-setup.js` | 훅 등록·해제 | 훅 파일 복사, node 찾기, 설정 파일에 우리 항목만 더하고 빼기, 등록 상태 |
+| `agent-live-view/uninstall.js` | 확장 제거 스크립트 | VS Code가 확장을 완전히 지울 때 부름(`package.json`의 `vscode:uninstall`). 우리 훅 항목만 빼고 `~/.claude/agent-live-view`를 지움 |
 | `agent-live-view/media/overlay.js` | 브라우저 스크립트 | 요소 찾기, 초록 네모·번호, "Changed this time" 목록 |
-| `agent-live-view/test/*.test.js` | 테스트 | 재생·번호·중계·수정 훅·훅 등록 60개. GitHub Actions에서 macOS·Windows·Linux로 매번 실행 |
+| `agent-live-view/test/*.test.js` | 테스트 | 재생·번호·중계·수정 훅·훅 등록·제거 62개. GitHub Actions에서 macOS·Windows·Linux로 매번 실행 |
 
 ## 수정 훅 (`edit-hook.js`)
 
 1. `AGENT_LIVE_VIEW_DISABLE`이 있으면 끝.
 2. VS Code·Cursor 안에서 돈 에이전트일 때만 동작(`TERM_PROGRAM=vscode`, `CLAUDE_CODE_ENTRYPOINT=claude-vscode`, `VSCODE_IPC_HOOK_CLI` 중 하나).
+   그리고 읽어 갈 확장이 켜져 있을 때만: `alive/`의 프로세스 번호 중 하나라도 살아 있어야 함(`extensionRunning`). 죽은 번호의 표시는 이때 지움.
 3. 고친 파일 목록: `Edit`·`MultiEdit`·`Write`는 `file_path`, Codex `apply_patch`는 확장과 같은 패치 해석기(`parsePatch`)로 읽음(삭제 파일 제외). 경로는 절대 경로로 풀고 Windows 구분자로 맞춤.
 4. 화면 파일(`jsx tsx js ts mjs cjs vue svelte astro css scss sass less html htm mdx`)이면 개발 서버 주소를 찾음(`lib/devserver.js`).
 5. 고친 파일의 현재 내용(스냅숏)을 모아 전달 파일을 씀. 이름은 `13자리 밀리초-프로세스-난수.json`이라 시간 순으로 정렬되고, 임시 이름으로 쓴 뒤 옮겨서 반쯤 쓴 파일을 읽지 않게 함.
@@ -90,6 +92,9 @@ flowchart LR
 | `marks/<프로젝트 경로 sha1 앞 16자>.json` | 이번 요청의 번호 목록(파일·줄·선택자·글자·에이전트·색) | 다음 질문 때 질문 훅이 지움 |
 | `prefs.json` | VS Code 밖 질문 훅이 읽을 켜기/끄기(`numberReferences`) | 설정이 바뀔 때마다 덮어씀 |
 | `hooks/` | 등록된 훅이 실행하는 파일(확장에서 복사) | 확장이 켜질 때마다 새것으로 맞춤 |
+| `alive/<프로세스 번호>` | 확장이 켜져 있다는 표시(창마다 하나) | 확장이 꺼질 때(끄기·제거·창 닫기) 지움. 비정상 종료로 남은 건 훅이 지움 |
+
+확장을 완전히 지우면 `uninstall.js`가 이 폴더를 통째로 지웁니다.
 
 ## 프로젝트 기준 폴더
 

@@ -185,6 +185,34 @@ function savePrefs(prefs, home) {
   writeJsonAtomic(prefsFile(home), prefs);
 }
 
+// ── 확장이 켜져 있는지 (훅이 읽어 갈 확장이 없을 때 전달 파일을 쌓지 않게) ──
+// 확장은 켜질 때 alive/<프로세스 번호> 파일을 만들고 꺼질 때 지운다. 시간 기준이 아니라 프로세스가 살아 있는지로 본다.
+const aliveDir = (home = defaultHome()) => path.join(home, 'alive');
+
+/** 이 프로세스를 '켜짐'으로 표시한다. 돌려주는 함수를 부르면 표시를 지운다. */
+function markAlive(home, pid = process.pid) {
+  const f = path.join(aliveDir(home), String(pid));
+  writeJsonAtomic(f, { pid });
+  return () => { try { fs.unlinkSync(f); } catch { /* 이미 없음 */ } };
+}
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } // EPERM: 있지만 신호 권한만 없음
+}
+
+/** 표시된 확장 프로세스 중 하나라도 살아 있으면 true. 죽은 표시(비정상 종료로 남은 것)는 지운다. */
+function extensionRunning(home) {
+  let names;
+  try { names = fs.readdirSync(aliveDir(home)); } catch { return false; }
+  let alive = false;
+  for (const n of names) {
+    if (!/^\d+$/.test(n)) continue;
+    if (pidAlive(Number(n))) alive = true;
+    else { try { fs.unlinkSync(path.join(aliveDir(home), n)); } catch { /* 다른 쪽이 지움 */ } }
+  }
+  return alive;
+}
+
 /** 프로젝트 기준 폴더: git 최상위, 아니면 그 폴더(실제 경로) */
 function projectRoot(dir) {
   try {
@@ -196,5 +224,5 @@ function projectRoot(dir) {
 
 module.exports = {
   describeOp, extractNumbers, formatContext, marksFile, loadMarks, saveMarks, resetMarks, projectRoot,
-  loadPrefs, savePrefs, writeJsonAtomic,
+  loadPrefs, savePrefs, writeJsonAtomic, defaultHome, markAlive, extensionRunning,
 };

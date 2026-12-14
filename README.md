@@ -114,6 +114,7 @@ flowchart LR
 - Leaves every other hook alone, never adds duplicates, and keeps the previous file as `.bak`.
 - Claude Code runs the hook as `node <script>` with no shell in between, so it behaves the same on macOS and Windows. Codex gets a `commandWindows` line for PowerShell.
 - **Agent Live View: 훅 해제** removes exactly those entries.
+- The edit hook only writes while the extension is running (it checks a per-window marker in `~/.claude/agent-live-view/alive/`), so a disabled or removed extension leaves nothing behind.
 </details>
 
 <details>
@@ -158,15 +159,16 @@ Every switch is a checkbox in VS Code Settings — search for `agentLiveView`.
 ## ✦ Development
 
 ```bash
-node --test "agent-live-view/test/*.test.js"   # replay · numbers · relay · hooks (60 tests)
+node --test "agent-live-view/test/*.test.js"   # replay · numbers · relay · hooks (62 tests)
 ```
 
 No npm dependencies — just Node.js built-ins and the VS Code API.
 
 ## ✦ Uninstall
 
-1. Run **Agent Live View: 훅 해제** from the Command Palette.
-2. Uninstall the extension, then delete `~/.claude/agent-live-view` if you like.
+Just uninstall the extension. On the next VS Code restarts, VS Code runs the extension's uninstall script, which removes only our hook entries (keeping a `.bak`) and deletes `~/.claude/agent-live-view`. Until then the hooks stay registered but write nothing, because the extension is no longer running.
+
+If you use the extension in two editors (say VS Code and Cursor), uninstalling it from one removes the hook entries for both: run **Agent Live View: 훅 등록** again in the other.
 
 ---
 

@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib/replay');
-const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs } = require('./lib/marks');
+const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs, markAlive } = require('./lib/marks');
 const { createProxy } = require('./lib/proxy');
 const hookSetup = require('./lib/hooks-setup');
 
@@ -701,6 +701,7 @@ function activate(context) {
     { dispose: () => { for (const t of badgeCache.values()) t.dispose(); } },
     { dispose: () => { for (const p of proxies.values()) p.proxy.close(); } },
   );
+  context.subscriptions.push({ dispose: markAlive() }); // 꺼질 때(끄기·제거·창 닫기) 표시를 지운다
   syncPrefs();
   syncHookFiles();
   checkHooks(context);

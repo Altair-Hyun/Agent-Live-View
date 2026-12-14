@@ -115,9 +115,11 @@ test('복사한 훅 파일만으로 수정 훅과 질문 훅이 실행된다(확
   fs.mkdirSync(proj);
   fs.writeFileSync(path.join(proj, 'a.md'), 'hi\n');
   const inbox = path.join(h, 'inbox');
+  const alv = path.join(h, 'alv');
+  require('../lib/marks').markAlive(alv); // 확장이 켜져 있는 것처럼
   const edit = spawnSync(NODE, [path.join(dir, 'edit-hook.js')], {
     input: JSON.stringify({ cwd: proj, tool_name: 'Edit', tool_input: { file_path: path.join(proj, 'a.md'), old_string: 'h', new_string: 'h' } }),
-    env: { ...process.env, TERM_PROGRAM: 'vscode', AGENT_LIVE_VIEW_INBOX: inbox }, encoding: 'utf8',
+    env: { ...process.env, TERM_PROGRAM: 'vscode', AGENT_LIVE_VIEW_INBOX: inbox, AGENT_LIVE_VIEW_HOME: alv }, encoding: 'utf8',
   });
   assert.strictEqual(edit.status, 0);
   assert.strictEqual(fs.readdirSync(inbox).filter((n) => n.endsWith('.json')).length, 1);
@@ -125,4 +127,28 @@ test('복사한 훅 파일만으로 수정 훅과 질문 훅이 실행된다(확
     input: JSON.stringify({ cwd: proj, prompt: '#1' }), env: { ...process.env, AGENT_LIVE_VIEW_HOME: path.join(h, 'alv') }, encoding: 'utf8',
   });
   assert.strictEqual(prompt.status, 0);
+});
+
+test('확장 제거 스크립트: 우리 훅만 빼고 우리 데이터 폴더를 지운다(다른 훅·설정은 그대로)', () => {
+  const h = home();
+  const settings = path.join(h, '.claude', 'settings.json');
+  const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] };
+  fs.writeFileSync(settings, JSON.stringify({ model: 'x', hooks: { PostToolUse: [mine] } }));
+  S.installHookFiles(path.join(__dirname, '..'), S.hooksHome(h));
+  S.register({ node: NODE, home: h, env: {} });
+  fs.mkdirSync(path.join(h, '.claude', 'agent-live-view', 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(h, '.claude', 'other.txt'), 'keep');
+
+  // VS Code처럼 별도 node 프로세스로 실행(홈 폴더만 임시 폴더로)
+  const r = spawnSync(NODE, [path.join(__dirname, '..', 'uninstall.js')], {
+    env: { ...process.env, HOME: h, USERPROFILE: h, CODEX_HOME: '' }, encoding: 'utf8',
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  for (const t of S.status({ home: h, env: {} })) assert.strictEqual(t.state, 'none', t.agent);
+  const c = read(settings);
+  assert.strictEqual(c.model, 'x');
+  assert.deepStrictEqual(c.hooks.PostToolUse, [mine]);
+  assert.ok(!fs.existsSync(path.join(h, '.claude', 'agent-live-view')), '데이터 폴더 지움');
+  assert.strictEqual(fs.readFileSync(path.join(h, '.claude', 'other.txt'), 'utf8'), 'keep');
+  fs.rmSync(h, { recursive: true, force: true });
 });

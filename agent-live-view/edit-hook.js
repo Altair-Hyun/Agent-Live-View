@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { parsePatch } = require('./lib/replay');
-const { projectRoot, writeJsonAtomic } = require('./lib/marks');
+const { projectRoot, writeJsonAtomic, extensionRunning } = require('./lib/marks');
 const { UI_FILE_RE, findDevServer } = require('./lib/devserver');
 
 /** VS Code·Cursor 안에서 실행된 에이전트인가 */
@@ -91,6 +91,7 @@ function eventName(ts) {
 async function main() {
   const env = process.env;
   if (env.AGENT_LIVE_VIEW_DISABLE || !inEditor(env)) return;
+  if (!extensionRunning()) return; // 읽어 갈 확장이 없다(꺼짐·제거됨): 아무것도 쓰지 않는다
   let raw = '';
   for await (const c of process.stdin) raw += c;
   const input = JSON.parse(raw);
