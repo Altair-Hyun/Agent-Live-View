@@ -140,7 +140,10 @@ function undoOnce(after, oldText, newText) {
  * @param {{ previous?: (file: string) => string | undefined }} [opts] 이전에 보여 준 내용
  */
 function changesFromEvent(ev, opts = {}) {
-  const snap = ev.snapshots || {};
+  const raw = ev.snapshots || {};
+  // 경로 표기가 달라도(Windows의 / 와 \ 섞임) 같은 파일의 내용을 찾는다
+  const byPath = new Map(Object.keys(raw).map((k) => [path.resolve(k), k]));
+  const snap = new Proxy(raw, { get: (o, f) => (typeof f === 'string' ? o[f] ?? o[byPath.get(path.resolve(f))] : undefined) });
   const previous = opts.previous || (() => undefined);
   const make = (file, before) => {
     const after = snap[file];

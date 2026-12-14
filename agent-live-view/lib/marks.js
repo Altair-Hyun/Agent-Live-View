@@ -127,7 +127,9 @@ function formatContext(marks, numbers, root) {
   for (const n of numbers) {
     const m = marks.find((x) => x.n === n);
     if (!m) continue;
-    const rel = root && m.file.startsWith(root + path.sep) ? m.file.slice(root.length + 1) : m.file;
+    const r = root ? path.relative(root, m.file) : '';
+    // 프로젝트 안이면 상대 경로(구분자는 /), 밖이면 그대로. path.relative가 Windows의 / \ 섞임도 맞춘다.
+    const rel = r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : m.file;
     const lines = m.line === m.endLine ? `${m.line}` : `${m.line}-${m.endLine}`;
     let row = `#${n} = ${rel} ${m.line === m.endLine ? 'line' : 'lines'} ${lines}`;
     if (m.selectors && m.selectors.length) row += ` (${m.selectors.join(', ')})`;

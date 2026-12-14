@@ -2,6 +2,7 @@
 // 실행: node --test ~/.claude/hooks/agent-live-view/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('path');
 const {
   diffOps, applyOps, changesFromEvent, parsePatch, typingPlan, insertedRanges,
 } = require('../lib/replay');
@@ -73,7 +74,7 @@ test('parsePatch: Codex 패치를 파일별 변경으로 나눈다', () => {
   ].join('\n');
   const files = parsePatch(patch, '/p');
   assert.deepEqual(files.map((f) => [f.kind, f.file]), [
-    ['update', '/p/src/App.tsx'], ['add', '/p/src/new.ts'], ['delete', '/p/src/old.ts'],
+    ['update', path.join('/p', 'src/App.tsx')], ['add', path.join('/p', 'src/new.ts')], ['delete', path.join('/p', 'src/old.ts')],
   ]);
   assert.deepEqual(files[0].hunks, [{ oldLines: ['const a = 1;', 'const t = "Hi";'], newLines: ['const a = 1;', 'const t = "Hello";'] }]);
 });

@@ -106,7 +106,7 @@ test('saveMarks/loadMarks/resetMarks: stores per project, and reset clears it', 
   assert.deepEqual(loadMarks('/p/root', home), []);
   saveMarks('/p/root', [{ n: 1 }], home);
   assert.deepEqual(loadMarks('/p/root', home), [{ n: 1 }]);
-  assert.equal(fs.statSync(path.join(home, 'marks')).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(home, 'marks')).mode & 0o777, 0o700); // Windows는 권한 비트가 없음
   resetMarks('/p/root', home);
   assert.deepEqual(loadMarks('/p/root', home), []);
   fs.rmSync(home, { recursive: true });
