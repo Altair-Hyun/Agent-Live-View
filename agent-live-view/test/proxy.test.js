@@ -103,7 +103,7 @@ test('proxy: sends change notices to connected pages (SSE), and the latest state
         });
       });
     });
-    assert.deepEqual(got[0], { type: 'marks', marks: [{ n: 1 }], flash: [] }, 'a new connection gets the current numbers only, with no flash');
+    assert.deepEqual(got[0], { type: 'marks', marks: [{ n: 1 }], flash: [], initial: true }, 'a new connection gets the current numbers only, with no flash, marked initial (saved as the "after" screen)');
     assert.deepEqual(got[1], { type: 'reset' });
   } finally { p.close(); target.close(); }
 });
@@ -119,4 +119,31 @@ test('proxy: counts connected pages (viewers), and drops them when they disconne
     for (let i = 0; i < 50 && p.viewers; i++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(p.viewers, 0, 'a closed page is no longer counted');
   } finally { p.close(); target.close(); }
+});
+
+test('proxy: 페이지가 보낸 화면을 받고, 저장한 화면을 다시 보여 준다', async () => {
+  const target = await startTarget();
+  const got = [];
+  const p = await createProxy(`http://127.0.0.1:${target.address().port}`, () => '', {
+    onSnapshot: (s) => got.push(s),
+    getScreen: (key) => (key === 'r1/after'
+      ? { snap: { html: '<!DOCTYPE html><html><head><title>t</title></head><body>old</body></html>', path: '/app/?x=1', scrollY: 40 }, marks: [{ n: 1, label: '</script><b>' }] }
+      : null),
+  });
+  const body = JSON.stringify({ kind: 'after', html: '<html></html>', path: '/' });
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${p.origin}/__agent_live_view__/snapshot`, { method: 'POST' }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject); req.end(body);
+  });
+  assert.equal(status, 204);
+  assert.deepEqual(got, [{ kind: 'after', html: '<html></html>', path: '/' }]);
+
+  const { res, body: page } = await get(`${p.origin}/__agent_live_view__/screen/r1/after`);
+  assert.equal(res.statusCode, 200);
+  assert.match(page, /<head><base href="\/app\/\?x=1"><script>window.__agentLiveViewStatic=/);
+  assert.match(page, /"scrollY":40/);
+  assert.doesNotMatch(page, /<\/script><b>/, '번호 글자 속 </script>가 스크립트를 끊지 않게');
+  assert.match(page, /<script src="\/__agent_live_view__\/overlay\.js"><\/script>/);
+  assert.equal((await get(`${p.origin}/__agent_live_view__/screen/zz/after`)).res.statusCode, 404);
+  p.close(); target.close();
 });

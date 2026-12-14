@@ -191,11 +191,16 @@
       flash(ev.flash, true);
       pendingScroll = ev.flash;
     }
+    // 이번 수정(또는 수정 뒤 처음 연결한 화면)의 번호 요소를 찾으면 "후" 화면으로 저장한다
+    if (!window.__agentLiveViewStatic && ev.marks.length && ((ev.flash && ev.flash.length) || ev.initial)) {
+      pendingCapture = ev.initial ? ev.marks.map((m) => m.n) : ev.flash;
+    }
     renderPanel();
   }
 
   // Right after a screen refresh (HMR), the element may not be updated yet: retry for up to 2.5s, and also on DOM changes
   let pendingScroll = null;
+  let pendingCapture = null;
   let mutTimer = 0;
   new MutationObserver((muts) => {
     if (muts.every((m) => host.contains(m.target))) return;
@@ -214,6 +219,11 @@
       if (e) { flash(pendingScroll, true); pendingScroll = null; }
       else if (pendingScroll.every((n) => !state.get(n) || now > state.get(n).triedUntil)) pendingScroll = null;
     }
+    // 번호의 요소를 찾았거나 찾기를 그만둔 때 = 이번 수정이 화면에 반영된 때: "후" 화면으로 저장
+    if (pendingCapture) {
+      const found = pendingCapture.some((n) => state.get(n) && state.get(n).els.length);
+      if (found || pendingCapture.every((n) => !state.get(n) || now > state.get(n).triedUntil)) { pendingCapture = null; sendCapture('after'); }
+    }
     if (changed) renderPanel();
   }, 200);
 
@@ -222,6 +232,70 @@
   const mount = () => document.documentElement.appendChild(host);
   if (document.body) mount(); else addEventListener('DOMContentLoaded', mount);
 
-  const es = new EventSource('/__agent_live_view__/events');
-  es.onmessage = (m) => { try { apply(JSON.parse(m.data)); } catch { /* ignore */ } };
+  // ── 화면 저장: 지금 화면을 통째로(구조 + 지금 적용된 스타일 규칙) 떠서 중계 서버로 보낸다 ──
+  // 스크립트는 빼고(다시 열 때 페이지가 바뀌지 않게), 우리 표시(번호 네모)도 뺀다(다시 열 때 기록의 번호로 새로 그림).
+  function capture() {
+    const live = document.documentElement;
+    const doc = live.cloneNode(true);
+    const pair = (sel) => [[...live.querySelectorAll(sel)], [...doc.querySelectorAll(sel)]];
+    const cssOf = (sheet) => { try { return [...sheet.cssRules].map((r) => r.cssText).join('\n'); } catch { return null; } };
+    const [ls, lc] = pair('link[rel~="stylesheet"], style');
+    ls.forEach((el, i) => {
+      const text = el.sheet ? cssOf(el.sheet) : null;
+      if (text == null) { if (el.href) lc[i].setAttribute('href', el.href); return; } // 다른 출처: 주소 그대로
+      const st = document.createElement('style');
+      st.textContent = text;
+      if (el.media && el.media.mediaText) st.setAttribute('media', el.media.mediaText);
+      lc[i].replaceWith(st);
+    });
+    const head = doc.querySelector('head') || doc;
+    for (const sh of document.adoptedStyleSheets || []) {
+      const st = document.createElement('style'); st.textContent = cssOf(sh) || ''; head.appendChild(st);
+    }
+    const [is, ic] = pair('input, textarea, select');
+    is.forEach((el, i) => {
+      const c = ic[i];
+      if (el.tagName === 'TEXTAREA') c.textContent = el.value;
+      else if (el.tagName === 'SELECT') [...c.options].forEach((o, k) => o.toggleAttribute('selected', !!(el.options[k] && el.options[k].selected)));
+      else if (el.type === 'checkbox' || el.type === 'radio') c.toggleAttribute('checked', el.checked);
+      else if (el.type !== 'password') c.setAttribute('value', el.value); // 비밀번호는 담지 않는다
+    });
+    const [cs, cc] = pair('canvas');
+    cs.forEach((el, i) => {
+      try {
+        const img = document.createElement('img');
+        img.src = el.toDataURL(); img.width = el.width; img.height = el.height;
+        img.setAttribute('style', el.getAttribute('style') || ''); img.className = el.className;
+        cc[i].replaceWith(img);
+      } catch { /* 다른 출처 그림이 그려진 캔버스 */ }
+    });
+    doc.querySelectorAll('script, noscript, base, agent-live-view-overlay, link[rel="modulepreload"]').forEach((n) => n.remove());
+    return { html: `<!DOCTYPE html>${doc.outerHTML}`, path: location.pathname + location.search, scrollX, scrollY, w: innerWidth, h: innerHeight };
+  }
+
+  function sendCapture(kind) {
+    try {
+      fetch('/__agent_live_view__/snapshot', { method: 'POST', body: JSON.stringify({ kind, ...capture() }) }).catch(() => {});
+    } catch { /* 저장 실패는 화면에 영향 없음 */ }
+  }
+
+  const STATIC = window.__agentLiveViewStatic;
+  if (STATIC) {
+    // 저장한 화면을 다시 여는 중: 기록의 번호만 그리고, 서버와는 연결하지 않는다
+    // 브라우저가 지난 스크롤 위치를 되살리지 않게 하고, 그림이 늦게 들어와도 저장 때 위치로 간다
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    const back = () => scrollTo(STATIC.scrollX, STATIC.scrollY);
+    // 이 스크립트는 <head>에서 돈다: 번호는 본문이 생긴 뒤에 그린다(위 mount와 같은 방식)
+    const draw = () => { apply({ type: 'marks', marks: STATIC.marks || [], flash: [] }); back(); };
+    if (document.body) draw(); else addEventListener('DOMContentLoaded', draw);
+    addEventListener('load', () => { back(); requestAnimationFrame(back); });
+  } else {
+    const es = new EventSource('/__agent_live_view__/events');
+    es.onmessage = (m) => {
+      try {
+        const ev = JSON.parse(m.data);
+        if (ev.type === 'capture') sendCapture(ev.kind); else apply(ev);
+      } catch { /* ignore */ }
+    };
+  }
 })();

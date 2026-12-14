@@ -76,9 +76,12 @@ test('prune: 프로젝트마다 최근 N개·N일만 남기고, 안 쓰이는 �
     r.record({ root, agent: 'Claude Code', session: { id: `s${i}` }, file, before: `v${i}\n`, after: `v${i + 1}\n`, marks: [], ts });
     r.close(root);
   });
+  // 남을 요청에 붙인 화면은 지우지 않는다
+  const kept = H.list(root, home)[0];
+  r.setScreen(kept, 'after', H.putBlob(H.projectDir(root, home), '{"html":"<p>screen</p>"}'));
   assert.strictEqual(H.prune(root, { maxRequests: 2, days: 15, now, home }), 2, '20일 지난 것 1개 + 개수 넘은 것 1개');
   assert.deepStrictEqual(H.list(root, home).map((x) => x.startedAt), [at[3], at[2]]);
-  assert.strictEqual(blobCount(home, root), 3, 'v2·v3·v4만 남음');
+  assert.strictEqual(blobCount(home, root), 4, 'v2·v3·v4와 화면 하나만 남음');
   // 다 지워지면 프로젝트 폴더도 지운다
   assert.strictEqual(H.pruneAll({ maxRequests: 100, days: 0.5, now, home }), 2);
   assert.ok(!fs.existsSync(H.projectDir(root, home)));

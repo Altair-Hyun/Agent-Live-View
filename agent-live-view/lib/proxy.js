@@ -2,6 +2,7 @@
 // - Inserts one display script (overlay.js) into HTML responses
 // - Passes HMR (WebSocket) connections through unchanged
 // - Sends change notices to the page with SSE (server push)
+// - Receives screen snapshots from the page (POST snapshot) and shows saved ones again (GET screen/…)
 // Accepts connections only from this computer (127.0.0.1).
 'use strict';
 const http = require('http');
@@ -10,12 +11,22 @@ const net = require('net');
 const PREFIX = '/__agent_live_view__/';
 const TAG = `<script src="${PREFIX}overlay.js"></script>`;
 
+/** 저장한 화면 → 다시 보여 줄 HTML. 스크립트는 우리 표시 스크립트(번호 네모를 다시 그림)와 스크롤 되돌리기뿐. */
+function screenHtml(snap, marks) {
+  const data = JSON.stringify({ marks: marks || [], scrollX: snap.scrollX || 0, scrollY: snap.scrollY || 0 }).replace(/</g, '\\u003c');
+  // <base>: 그림 같은 상대 주소를 저장 당시 페이지 기준으로(지금 중계 주소의 개발 서버로) 풀게 한다
+  const head = `<base href="${String(snap.path || '/').replace(/"/g, '&quot;')}"><script>window.__agentLiveViewStatic=${data}</script>${TAG}`;
+  return /<head[^>]*>/i.test(snap.html) ? snap.html.replace(/<head[^>]*>/i, (m) => m + head) : head + snap.html;
+}
+
 /**
  * @param {string} target Dev server address (e.g. http://127.0.0.1:5199)
  * @param {() => string} overlaySource Display script contents (read on every request)
+ * @param {{ onSnapshot?: (snap: object) => void, getScreen?: (key: string) => ({ snap: object, marks: object[] } | null) }} [screens]
+ *   onSnapshot: 페이지가 떠 보낸 화면을 받는다. getScreen: 저장한 화면을 찾아 준다(주소 screen/<key>).
  * @returns {Promise<{ origin: string, viewers: number, broadcast(ev: object): void, close(): void }>}
  */
-function createProxy(target, overlaySource) {
+function createProxy(target, overlaySource, screens = {}) {
   const t = new URL(target);
   const clients = new Set();
   let lastMarks = null;
@@ -26,10 +37,27 @@ function createProxy(target, overlaySource) {
       res.end(overlaySource());
       return;
     }
+    if (req.method === 'POST' && req.url === `${PREFIX}snapshot`) {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        try { if (screens.onSnapshot) screens.onSnapshot(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { /* 깨진 화면은 버림 */ }
+        res.writeHead(204); res.end();
+      });
+      return;
+    }
+    if (req.method === 'GET' && req.url.startsWith(`${PREFIX}screen/`)) {
+      const found = screens.getScreen ? screens.getScreen(decodeURIComponent(req.url.slice(`${PREFIX}screen/`.length).split('?')[0])) : null;
+      if (!found) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('저장한 화면이 없습니다'); return; }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(screenHtml(found.snap, found.marks));
+      return;
+    }
     if (req.url === `${PREFIX}events`) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write(': connected\n\n');
-      if (lastMarks) res.write(`data: ${JSON.stringify({ ...lastMarks, flash: [] })}\n\n`);
+      // 새로 연결된 화면에 지금 번호를 다시 보낸다. initial: 이 화면은 수정이 끝난 뒤 열렸으니 "후" 화면으로 저장할 만하다
+      if (lastMarks) res.write(`data: ${JSON.stringify({ ...lastMarks, flash: [], initial: true })}\n\n`);
       clients.add(res);
       req.on('close', () => clients.delete(res));
       return;
@@ -99,4 +127,4 @@ function createProxy(target, overlaySource) {
   });
 }
 
-module.exports = { createProxy };
+module.exports = { createProxy, screenHtml, PREFIX };

@@ -70,7 +70,7 @@ class Recorder {
     this.open = new Map(); // `${root}\0${sessionId}` → 요청
   }
 
-  record({ root, agent, session, file, before, after, marks = [], ts = Date.now() }) {
+  record({ root, agent, session, file, before, after, marks = [], ts = Date.now(), preview = null }) {
     const sid = (session && session.id) || '';
     const key = `${root}\0${sid}`;
     const dir = projectDir(root, this.home);
@@ -79,7 +79,7 @@ class Recorder {
       rec = {
         v: 1, id: `${ts}-${crypto.randomBytes(3).toString('hex')}`, root, agent,
         session: { id: sid || null, transcript: (session && session.transcript) || null },
-        startedAt: ts, updatedAt: ts, base: gitHead(root), files: {}, commits: {},
+        startedAt: ts, updatedAt: ts, base: gitHead(root), files: {}, commits: {}, screens: {}, preview,
       };
       this.open.set(key, rec);
       writeJsonAtomic(path.join(dir, 'project.json'), { root });
@@ -88,11 +88,30 @@ class Recorder {
     const f = rec.files[rel] || (rec.files[rel] = { before: putBlob(dir, before), marks: [] });
     f.after = putBlob(dir, after);
     Object.assign(f, countLines(readBlob(dir, f.before) ?? before, after));
-    f.marks.push(...marks.map((m) => ({ n: m.n, line: m.line, endLine: m.endLine, label: m.label })));
+    // 저장한 화면 위에 번호 네모를 다시 그릴 수 있게 요소 찾기 단서(selectors·texts)와 색도 남긴다
+    f.marks.push(...marks.map((m) => ({
+      n: m.n, line: m.line, endLine: m.endLine, label: m.label, where: m.where, agent: m.agent, color: m.color,
+      selectors: m.selectors || [], texts: m.texts || [],
+    })));
+    if (preview && !rec.preview) rec.preview = preview;
     delete rec.commits[rel]; // 후 내용이 바뀌었으니 다시 찾는다
     rec.updatedAt = ts;
     save(rec, this.home);
     return rec;
+  }
+
+  /** 그 프로젝트에서 가장 최근에 고친 열린 요청 */
+  latest(root) {
+    let best = null;
+    for (const rec of this.open.values()) if (rec.root === root && (!best || rec.updatedAt > best.updatedAt)) best = rec;
+    return best;
+  }
+
+  /** 요청에 전·후 화면(저장한 내용의 지문)을 붙인다 */
+  setScreen(rec, kind, id) {
+    rec.screens = rec.screens || {};
+    rec.screens[kind] = id;
+    save(rec, this.home);
   }
 
   /** 그 프로젝트의 열린 요청을 닫는다(새 질문). 닫은 요청 목록을 돌려준다. */

@@ -301,7 +301,7 @@ const overlaySource = () => fs.readFileSync(path.join(__dirname, 'media', 'overl
 async function ensureProxy(origin, root) {
   let p = proxies.get(origin);
   if (!p) {
-    p = { proxy: await createProxy(origin, overlaySource), root };
+    p = { proxy: await createProxy(origin, overlaySource, { onSnapshot: (snap) => onSnapshot(origin, snap), getScreen }), root };
     proxies.set(origin, p);
     log.appendLine(`Relay address: ${origin} → ${p.proxy.origin}`);
   }
@@ -417,11 +417,45 @@ function recordMarks(root, change, ops, agentLabel, color) {
 const recorder = new history.Recorder();
 const historyLimits = () => ({ maxRequests: cfg().get('historyMaxRequests'), days: cfg().get('historyDays') });
 
+/** 프로젝트마다 다음 요청의 "전" 화면 후보: 새 질문 때 뜬 화면, 없으면 지난 요청의 "후" 화면 */
+const nextBefore = new Map();
+
 /** 재생한 수정 하나를 그 요청의 기록에 더한다. 기록이 실패해도 재생은 계속한다. */
 function recordHistory(ev, change, root, marks) {
   try {
-    recorder.record({ root, agent: ev.agent || 'Agent', session: ev.session, file: change.file, before: change.before, after: change.after, marks, ts: ev.ts || Date.now() });
+    let preview = null;
+    try { preview = ev.preview_url ? new URL(ev.preview_url).origin : null; } catch { /* 주소 아님 */ }
+    const rec = recorder.record({ root, agent: ev.agent || 'Agent', session: ev.session, file: change.file, before: change.before, after: change.after, marks, ts: ev.ts || Date.now(), preview });
+    if (!rec.screens.before && nextBefore.has(root)) { recorder.setScreen(rec, 'before', nextBefore.get(root)); nextBefore.delete(root); }
   } catch (e) { log.appendLine(`기록 오류: ${e.message}`); }
+}
+
+/** 페이지가 떠 보낸 화면을 기록에 넣는다. "전"은 다음 요청을 위해 두고, "후"는 지금 요청에 붙인다. */
+function onSnapshot(origin, snap) {
+  const p = proxies.get(origin);
+  if (!p || !p.root || !snap || typeof snap.html !== 'string') return;
+  const root = p.root;
+  try {
+    const { kind, ...data } = snap;
+    const id = history.putBlob(history.projectDir(root), JSON.stringify(data));
+    if (kind === 'before') { nextBefore.set(root, id); return; }
+    const rec = recorder.latest(root);
+    if (!rec) return;
+    if (rec.screens.after !== id) { recorder.setScreen(rec, 'after', id); log.appendLine(`화면 저장: ${Math.round(data.html.length / 1024)}KB`); }
+    nextBefore.set(root, id); // 새 질문 때 화면을 못 뜨면 이 "후"가 다음 요청의 "전"
+  } catch (e) { log.appendLine(`화면 저장 오류: ${e.message}`); }
+}
+
+/** 중계 주소 screen/<요청 ID>/<before|after> → 저장한 화면과, "후"면 그 요청의 번호 */
+function getScreen(key) {
+  const [id, kind] = key.split('/');
+  const rec = history.find(id);
+  const blob = rec && rec.screens && rec.screens[kind];
+  if (!blob) return null;
+  const text = history.readBlob(history.projectDir(rec.root), blob);
+  if (!text) return null;
+  const marks = kind === 'after' ? Object.values(rec.files).flatMap((f) => f.marks) : [];
+  return { snap: JSON.parse(text), marks };
 }
 
 /** 보관 기준(개수·기간)을 넘은 기록을 지운다 */
@@ -440,6 +474,7 @@ function checkResets() {
     staleRoots.add(root);
     recorder.close(root);
     pruneHistory(root);
+    broadcast(root, { type: 'capture', kind: 'before' }); // 아직 아무것도 고치기 전 = 다음 요청의 "전" 화면
     clearCodeBadges();
     broadcast(root, { type: 'reset' });
     log.appendLine('New request: numbers cleared');
