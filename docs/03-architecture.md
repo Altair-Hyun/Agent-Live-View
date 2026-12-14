@@ -27,12 +27,15 @@ flowchart LR
 | `agent-live-view/extension.js` | VS Code 확장 본체 | 전달 폴더 감시, 재생, 꾸밈, 칸 배치, 브라우저 열기, 번호 기록, 설정 반영 |
 | `agent-live-view/lib/replay.js` | 순수 함수 | 수정 알림 → 바뀌기 전·후 내용, diff → 지우기/치기 단계, 타이핑 계획 |
 | `agent-live-view/lib/marks.js` | 순수 함수 + 저장 | 바뀐 곳 설명(줄·선택자·글자), "#N" 해석, 문맥 문장, 번호·설정 파일 저장 |
-| `agent-live-view/lib/proxy.js` | 중계 서버 | HTML에 스크립트 한 줄 삽입, HMR(WebSocket) 그대로 통과, SSE로 번호 전송, 연결된 페이지 수 |
+| `agent-live-view/lib/proxy.js` | 중계 서버 | HTML에 스크립트 한 줄 삽입, HMR(WebSocket) 그대로 통과, SSE로 번호 전송, 연결된 페이지 수, 화면 받기(`snapshot`)·저장 화면 보여 주기(`screen/<요청>/<전·후>`) |
 | `agent-live-view/lib/devserver.js` | 개발 서버 찾기 | macOS·Linux는 `lsof`(포트를 연 프로세스의 작업 폴더), Windows는 PowerShell(포트를 연 프로세스의 실행 명령에 프로젝트 경로가 있는지) |
-| `agent-live-view/lib/hooks-setup.js` | 훅 등록·해제 | 훅 파일 복사, node 찾기, 설정 파일에 우리 항목만 더하고 빼기, 등록 상태 |
+| `agent-live-view/lib/hooks-setup.js` | 훅 등록·해제 | 훅 파일 복사, node 찾기, 설정 파일에 우리 항목만 더하고 빼기, 등록 상태, 기록 찾기 스킬 깔기·지우기 |
 | `agent-live-view/uninstall.js` | 확장 제거 스크립트 | VS Code가 확장을 완전히 지울 때 부름(`package.json`의 `vscode:uninstall`). 우리 훅 항목만 빼고 `~/.claude/agent-live-view`를 지움 |
-| `agent-live-view/media/overlay.js` | 브라우저 스크립트 | 요소 찾기, 초록 네모·번호, "Changed this time" 목록 |
-| `agent-live-view/test/*.test.js` | 테스트 | 재생·번호·중계·수정 훅·훅 등록·제거 62개. GitHub Actions에서 macOS·Windows·Linux로 매번 실행 |
+| `agent-live-view/lib/history.js` | 순수 함수 + 저장 | 요청 기록 쓰기·읽기·찾기·정리, 커밋 찾기, 세션 이름 |
+| `agent-live-view/history.js` | 찾기 명령 | `list`·`search`·`show`. 훅 폴더로 복사돼 에이전트 스킬이 부름 |
+| `agent-live-view/history-view.js` | 사이드바 | 요청 → 파일 → 번호 목록, 다시 보기·전후 화면·대화 열기·비교·지우기 |
+| `agent-live-view/media/overlay.js` | 브라우저 스크립트 | 요소 찾기, 초록 네모·번호, "Changed this time" 목록, 화면 뜨기·저장 화면 다시 그리기 |
+| `agent-live-view/test/*.test.js` | 테스트 | 재생·번호·중계·수정 훅·훅 등록·제거·기록 73개. GitHub Actions에서 macOS·Windows·Linux로 매번 실행 |
 
 ## 수정 훅 (`edit-hook.js`)
 
@@ -93,6 +96,10 @@ flowchart LR
 | `prefs.json` | VS Code 밖 질문 훅이 읽을 켜기/끄기(`numberReferences`) | 설정이 바뀔 때마다 덮어씀 |
 | `hooks/` | 등록된 훅이 실행하는 파일(확장에서 복사) | 확장이 켜질 때마다 새것으로 맞춤 |
 | `alive/<프로세스 번호>` | 확장이 켜져 있다는 표시(창마다 하나) | 확장이 꺼질 때(끄기·제거·창 닫기) 지움. 비정상 종료로 남은 건 훅이 지움 |
+| `history/<프로젝트 ID>/requests/<요청 ID>.json` | 요청 하나(파일별 전·후 내용 지문, 줄 수, 번호, 세션, 커밋, 화면) | 프로젝트마다 최근 100개·15일(설정으로 바꿈) |
+| `history/<프로젝트 ID>/blobs/ab/abcd…` | 파일 내용과 저장 화면. 이름은 git과 같은 지문이라 같은 내용은 한 번만 | 어느 요청도 가리키지 않으면 정리 때 지움 |
+
+기록 찾기 스킬은 이 폴더 밖, 에이전트가 스킬을 읽는 자리에 깔립니다: `~/.claude/skills/agent-live-view-history/`, `~/.agents/skills/agent-live-view-history/`. 훅 해제·확장 제거 때 우리가 깐 것만 지웁니다.
 
 확장을 완전히 지우면 `uninstall.js`가 이 폴더를 통째로 지웁니다.
 

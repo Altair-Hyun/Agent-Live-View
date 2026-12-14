@@ -42,6 +42,15 @@ Agent receives ▸ #2 = src/styles.css line 82 (.page-bar-name)
 ```
 No more "not that title, the button on the right…". Say the number, and the agent knows the **exact file, line and element**.
 
+### 🕘 Request history
+Every request is kept in a sidebar (its own Activity Bar icon): session name, time, files, `+/-` lines and the commit it ended up in.
+- **▶ Replay** an old request in a new tab, next to the current ones.
+- **Before / after screens:** the browser page is saved right before a request and once its changes show up, and opens again in the built-in browser with that request's numbered boxes.
+- **Diff** any file of the request, **resume the conversation** in a terminal (`claude --resume` / `codex resume`).
+- Agents can search it too: a small skill tells Claude Code and Codex to run `history.js list | search | show` when you mention an earlier change.
+
+Kept on your disk only, per project: the latest 100 requests, for 15 days (both adjustable).
+
 ### 🧘 Stays out of your way
 - Your real files are never touched. The replay runs in a read-only view.
 - Keyboard focus stays where you left it.
@@ -84,6 +93,7 @@ flowchart LR
 | `agent-live-view/` | VS Code extension | Replay, named cursor, highlight, relay server, numbered boxes |
 | `agent-live-view/edit-hook.js` | Edit hook (`PostToolUse`) | Tells the extension who changed which file, and how |
 | `agent-live-view/prompt-hook.js` | Prompt hook (`UserPromptSubmit`) | Turns "#N" in your message into a precise location for the agent |
+| `agent-live-view/history.js` | Command (+ skill) | Lets you and your agents list, search and show past requests |
 
 <details>
 <summary><b>Under the hood</b></summary>
@@ -94,6 +104,7 @@ flowchart LR
 - **Relay server:** a tiny server bound to `127.0.0.1` sits in front of your dev server. It injects one `<script>` tag into HTML responses and passes hot-reload (HMR) connections straight through. **Your project code is never modified.**
 - **Matching changes to elements:** the visible text, `className` and CSS selectors of the changed lines are used to find elements on the page. It searches with the whole line's text first, then the changed fragment.
 - **Number lifetime:** numbers count up (1, 2, 3…) during one request and reset when you send the next message.
+- **History:** file contents are stored under their git blob id, so identical contents are kept once and the commit is found with `git log --find-object`. Screens are a copy of the page (HTML + the CSS rules in effect), without scripts or password values.
 
 </details>
 
@@ -141,6 +152,8 @@ code --install-extension agent-live-view.vsix
 | `agentLiveView.numberReferences` | `true` | Tell the agent what "#2" / "2번" points to |
 | `agentLiveView.agents.claudeCode` | `true` | Show edits made by Claude Code |
 | `agentLiveView.agents.codex` | `true` | Show edits made by Codex |
+| `agentLiveView.historyMaxRequests` | `100` | Requests kept per project in the history |
+| `agentLiveView.historyDays` | `15` | Days requests are kept (whichever limit is hit first) |
 
 Every switch is a checkbox in VS Code Settings — search for `agentLiveView`.
 
@@ -159,14 +172,14 @@ Every switch is a checkbox in VS Code Settings — search for `agentLiveView`.
 ## ✦ Development
 
 ```bash
-node --test "agent-live-view/test/*.test.js"   # replay · numbers · relay · hooks (62 tests)
+node --test "agent-live-view/test/*.test.js"   # replay · numbers · relay · hooks · history (73 tests)
 ```
 
 No npm dependencies — just Node.js built-ins and the VS Code API.
 
 ## ✦ Uninstall
 
-Just uninstall the extension. On the next VS Code restarts, VS Code runs the extension's uninstall script, which removes only our hook entries (keeping a `.bak`) and deletes `~/.claude/agent-live-view`. Until then the hooks stay registered but write nothing, because the extension is no longer running.
+Just uninstall the extension. On the next VS Code restarts, VS Code runs the extension's uninstall script, which removes only our hook entries (keeping a `.bak`) and our history skill, and deletes `~/.claude/agent-live-view` (request history included). Until then the hooks stay registered but write nothing, because the extension is no longer running.
 
 If you use the extension in two editors (say VS Code and Cursor), uninstalling it from one removes the hook entries for both: run **Agent Live View: 훅 등록** again in the other.
 

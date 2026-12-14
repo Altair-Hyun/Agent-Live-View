@@ -31,7 +31,7 @@ ln -s ~/Lab/Agent-Live-View/agent-live-view ~/.vscode/extensions/altair.agent-li
 
 ```bash
 cd ~/Lab/Agent-Live-View
-node --test "agent-live-view/test/*.test.js"   # 재생·번호·중계·수정 훅·훅 등록·제거 62개
+node --test "agent-live-view/test/*.test.js"   # 재생·번호·중계·수정 훅·훅 등록·제거·기록 73개
 ```
 
 - 따옴표로 감싼 패턴을 Node가 직접 풀므로 macOS·Windows 모두 같은 명령입니다.
@@ -75,7 +75,7 @@ node --test "agent-live-view/test/*.test.js"   # 재생·번호·중계·수정 
 
 ## 지우기
 
-확장만 제거하면 됩니다. VS Code가 확장을 실제로 지울 때 `uninstall.js`를 실행해, 우리 훅 항목만 빼고(원본은 `.bak`) `~/.claude/agent-live-view`를 지웁니다.
+확장만 제거하면 됩니다. VS Code가 확장을 실제로 지울 때 `uninstall.js`를 실행해, 우리 훅 항목과 기록 찾기 스킬만 빼고(원본은 `.bak`) `~/.claude/agent-live-view`를 지웁니다. **요청 기록도 함께 지워집니다.**
 
 - **언제 도는가:** 공식 문서는 "제거 후 VS Code를 다시 시작할 때"라고 합니다. 임시 프로필로 시험해 보니(명령줄로 제거) 첫 재시작에서 "지울 것"으로 표시되고, **두 번째 재시작에서 스크립트가 돌고 폴더가 지워졌습니다.** 스크립트는 0.14초 걸렸습니다(VS Code 제한은 5초).
 - **그 사이:** 훅 등록은 남아 있지만, 확장이 켜져 있지 않으니 수정 훅이 아무것도 쓰지 않습니다(`alive/` 표시).

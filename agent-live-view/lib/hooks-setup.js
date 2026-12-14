@@ -141,10 +141,79 @@ function status(opts = {}) {
 }
 
 /** 등록(이미 있으면 새것으로 바꿈). 결과: [{ agent, file, ok, error? }] */
+// ── 기록 찾기 스킬: 에이전트가 지난 요청을 history.js 로 찾을 수 있게 알려 준다 ──
+const SKILL = 'agent-live-view-history';
+const SKILL_MARK = '<!-- installed by the Agent Live View extension; removed when its hooks are unregistered -->';
+
+/** 에이전트마다 스킬을 읽는 자리(Claude Code: ~/.claude/skills, Codex: ~/.agents/skills) */
+function skillFile(agent, home = os.homedir()) {
+  const base = agent === 'Codex' ? path.join(home, '.agents', 'skills') : path.join(home, '.claude', 'skills');
+  return path.join(base, SKILL, 'SKILL.md');
+}
+
+/** 스킬 내용. 명령은 훅과 같은 node·같은 폴더의 history.js 를 가리킨다. */
+function skillText(node, dir) {
+  const q = (s) => `"${s}"`;
+  const cmd = `${q(node)} ${q(path.join(dir, 'history.js'))}`;
+  return `---
+name: ${SKILL}
+description: Use first when the user asks what an agent changed in an earlier request (아까·지난번·이전 요청, "그때 바꾼 거", "#2 되돌려") - finds the files, lines, numbers, commit and before/after of past Claude Code/Codex edits. Faster than searching git.
+---
+${SKILL_MARK}
+
+# Agent Live View request history
+
+Every request (one user prompt) whose edits Agent Live View replayed is recorded per project:
+changed files with full before/after content, line counts, the numbered changes shown to the user,
+the agent session, and the commit that later contained the change. Read-only commands, run from inside the project:
+
+- \`${cmd} list [--limit N] [--all]\` - recent requests, newest first (\`--all\`: every project)
+- \`${cmd} search <words...> [--all]\` - requests whose session name, agent, file paths, number labels or commit messages contain all the words
+- \`${cmd} show <request id>\` - per file: changed lines with context, the commit (or "uncommitted"), and paths to the full before/after files
+
+Notes:
+- \`search\` does not look inside the code. If it finds nothing, run \`list\` and \`show\` the likely requests (by time and file).
+- "#N" numbers belong to one request; the latest request's numbers are what the user sees now.
+- To restore or compare an earlier version, open the before/after file paths from \`show\`. Compare with the current file first and keep unrelated later changes.
+- Records are kept for the latest 100 requests per project and 15 days by default (VS Code settings \`agentLiveView.historyMaxRequests\`, \`agentLiveView.historyDays\`).
+`;
+}
+
+/** 스킬을 깔거나 새로 쓴다(내용이 같으면 그대로). 바뀐 개수를 돌려준다. */
+function installSkills({ agents, node, home, hooksDir } = {}) {
+  const text = skillText(node, hooksDir || hooksHome(home));
+  let changed = 0;
+  for (const agent of agents) {
+    const f = skillFile(agent, home);
+    let old = null;
+    try { old = fs.readFileSync(f, 'utf8'); } catch { /* 없음 */ }
+    if (old === text) continue;
+    if (old !== null && !old.includes(SKILL_MARK)) continue; // 같은 이름의 남의 스킬은 건드리지 않는다
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+    changed++;
+  }
+  return changed;
+}
+
+/** 우리가 깐 스킬만 지운다. 지운 개수를 돌려준다. */
+function removeSkills({ home } = {}) {
+  let removed = 0;
+  for (const agent of ['Claude Code', 'Codex']) {
+    const f = skillFile(agent, home);
+    let text;
+    try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    if (!text.includes(SKILL_MARK)) continue;
+    fs.rmSync(path.dirname(f), { recursive: true, force: true });
+    removed++;
+  }
+  return removed;
+}
+
 function register({ node, home, env, platform, hooksDir } = {}) {
   const dir = hooksDir || hooksHome(home);
   const all = handlers(node, dir, platform);
-  return status({ home, env, hooksDir: dir }).map((t) => {
+  const result = status({ home, env, hooksDir: dir }).map((t) => {
     if (t.state === 'unreadable') return { agent: t.agent, file: t.file, ok: false, error: t.error };
     try {
       const json = readConfig(t.file);
@@ -152,10 +221,15 @@ function register({ node, home, env, platform, hooksDir } = {}) {
       return { agent: t.agent, file: t.file, ok: true };
     } catch (e) { return { agent: t.agent, file: t.file, ok: false, error: e.message }; }
   });
+  try {
+    installSkills({ agents: result.filter((x) => x.ok).map((x) => x.agent), node, home, hooksDir: dir });
+  } catch { /* 스킬은 덤: 실패해도 훅 등록은 된 것 */ }
+  return result;
 }
 
 /** 해제. 결과: [{ agent, file, removed, error? }] */
 function unregister({ home, env } = {}) {
+  try { removeSkills({ home }); } catch { /* 훅 해제는 계속 */ }
   return targets(home, env).filter((t) => fs.existsSync(t.file)).map((t) => {
     try {
       const json = readConfig(t.file);
@@ -168,4 +242,5 @@ function unregister({ home, env } = {}) {
 
 module.exports = {
   HOOK_FILES, hooksHome, targets, installHookFiles, findNode, handlers, removeOurs, addOurs, stateOf, status, register, unregister,
+  SKILL, skillFile, skillText, installSkills, removeSkills,
 };

@@ -715,6 +715,15 @@ async function checkHooks(context) {
   try { st = hookSetup.status(); } catch (e) { log.appendLine(`훅 상태 확인 실패: ${e.message}`); return; }
   for (const t of st) log.appendLine(`훅 상태 ${t.agent}: ${t.state}`);
   if (!st.length) return;
+  // 훅이 등록된 에이전트의 기록 찾기 스킬을 지금 판으로 맞춘다(확장을 업데이트하면 스킬 내용도 따라온다)
+  const current = st.filter((t) => t.state === 'current').map((t) => t.agent);
+  const node = current.length && hookSetup.findNode();
+  if (node) {
+    try {
+      const n = hookSetup.installSkills({ agents: current, node });
+      if (n) log.appendLine(`기록 찾기 스킬 ${n}개 갱신`);
+    } catch (e) { log.appendLine(`기록 찾기 스킬 설치 실패: ${e.message}`); }
+  }
   if (st.some((t) => t.state === 'broken')) {
     const pick = await vscode.window.showWarningMessage('Agent Live View: 훅이 가리키는 Node.js를 찾을 수 없습니다. 다시 등록할까요?', '다시 등록');
     if (pick) await registerHooks();

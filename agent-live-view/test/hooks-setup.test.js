@@ -152,3 +152,23 @@ test('확장 제거 스크립트: 우리 훅만 빼고 우리 데이터 폴더�
   assert.strictEqual(fs.readFileSync(path.join(h, '.claude', 'other.txt'), 'utf8'), 'keep');
   fs.rmSync(h, { recursive: true, force: true });
 });
+
+test('기록 찾기 스킬: 등록하면 두 에이전트 자리에 깔리고, 해제하면 우리 것만 지운다', () => {
+  const h = home();
+  S.register({ node: NODE, home: h, env: {} });
+  const claude = S.skillFile('Claude Code', h), codex = S.skillFile('Codex', h);
+  assert.strictEqual(claude, path.join(h, '.claude', 'skills', 'agent-live-view-history', 'SKILL.md'));
+  assert.strictEqual(codex, path.join(h, '.agents', 'skills', 'agent-live-view-history', 'SKILL.md'));
+  const text = fs.readFileSync(claude, 'utf8');
+  assert.match(text, /^---\nname: agent-live-view-history\ndescription: /);
+  assert.ok(text.includes(`"${NODE}" "${path.join(S.hooksHome(h), 'history.js')}" search`), '훅과 같은 node·폴더의 찾기 명령');
+  assert.strictEqual(fs.readFileSync(codex, 'utf8'), text);
+  assert.strictEqual(S.installSkills({ agents: ['Claude Code', 'Codex'], node: NODE, home: h }), 0, '같으면 다시 쓰지 않음');
+
+  // 같은 이름이라도 남이 만든 스킬은 덮어쓰지도 지우지도 않는다
+  fs.writeFileSync(codex, '---\nname: agent-live-view-history\n---\nmine');
+  assert.strictEqual(S.installSkills({ agents: ['Codex'], node: NODE, home: h }), 0);
+  S.unregister({ home: h, env: {} });
+  assert.ok(!fs.existsSync(path.dirname(claude)), '우리 스킬은 지움');
+  assert.strictEqual(fs.readFileSync(codex, 'utf8'), '---\nname: agent-live-view-history\n---\nmine');
+});
