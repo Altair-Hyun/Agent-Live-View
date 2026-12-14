@@ -107,3 +107,16 @@ test('proxy: sends change notices to connected pages (SSE), and the latest state
     assert.deepEqual(got[1], { type: 'reset' });
   } finally { p.close(); target.close(); }
 });
+
+test('proxy: counts connected pages (viewers), and drops them when they disconnect', async () => {
+  const target = await startTarget();
+  const p = await createProxy(`http://127.0.0.1:${target.address().port}`, () => '');
+  try {
+    assert.equal(p.viewers, 0);
+    const res = await new Promise((resolve) => http.get(`${p.origin}/__agent_live_view__/events`, (r) => r.once('data', () => resolve(r))));
+    assert.equal(p.viewers, 1, 'an open page counts as a viewer');
+    res.destroy();
+    for (let i = 0; i < 50 && p.viewers; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(p.viewers, 0, 'a closed page is no longer counted');
+  } finally { p.close(); target.close(); }
+});

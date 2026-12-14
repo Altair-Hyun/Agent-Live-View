@@ -204,7 +204,7 @@ Already have hooks on the same event? Just add another entry to the array.
 ## ✦ Development
 
 ```bash
-node --test agent-live-view/test/*.test.js   # extension: replay · numbers · relay (32 tests)
+node --test agent-live-view/test/*.test.js   # extension: replay · numbers · relay (33 tests)
 bash agent-live-view-edit.test.sh            # edit hook (14 tests)
 ```
 

@@ -183,10 +183,15 @@ async function highlight(uri, ranges, text, seconds) {
 }
 
 // ───────────────────────── 칸 배치 ─────────────────────────
-let agentColumn = null;
+const agentUriOf = (t) => (t.input instanceof vscode.TabInputText && t.input.uri.scheme === SCHEME ? t.input.uri : null);
 
-function groupExists(col) {
-  return col && vscode.window.tabGroups.all.some((g) => g.viewColumn === col);
+/**
+ * 에이전트 칸 = 재생 문서가 열려 있는 칸. 칸 번호(viewColumn)는 아래에 칸이 생기는 등
+ * 배치가 바뀌면 다른 칸을 가리키게 되므로 기억하지 않고 매번 문서로 찾는다.
+ */
+function agentGroup() {
+  const groups = vscode.window.tabGroups.all.filter((g) => g.tabs.some(agentUriOf));
+  return groups.find((g) => g.isActive) || groups[0] || null;
 }
 
 async function showAgentDoc(uri, languageId) {
@@ -194,23 +199,29 @@ async function showAgentDoc(uri, languageId) {
   if (languageId && doc.languageId !== languageId) {
     try { await vscode.languages.setTextDocumentLanguage(doc, languageId); } catch { /* 없는 언어면 그대로 */ }
   }
-  const viewColumn = groupExists(agentColumn) ? agentColumn : vscode.ViewColumn.Beside;
+  const g = agentGroup();
+  const viewColumn = g ? g.viewColumn : vscode.ViewColumn.Beside;
   // 미리 보기 탭으로 열어 다음 파일이 같은 자리를 차지하게 한다(에이전트 칸은 탭 하나).
   const ed = await vscode.window.showTextDocument(doc, { viewColumn, preserveFocus: true, preview: true });
-  agentColumn = ed.viewColumn;
-  await closeOtherAgentTabs(uri);
+  await closeOtherAgentTabs(uri, ed.viewColumn);
   return ed;
 }
 
-/** 지금 재생 중인 문서 말고 남은 재생 탭을 닫는다(미리 보기가 꺼져 있거나 탭이 고정된 경우 대비). */
-async function closeOtherAgentTabs(keep) {
+/**
+ * 에이전트 칸의 지금 문서 말고 남은 재생 탭을 닫는다: 다른 문서이거나, 같은 문서라도 다른 칸에 열린 것.
+ * (미리 보기가 꺼져 있거나 탭이 고정된 경우, 배치가 바뀌어 다른 칸에 또 열린 경우 대비)
+ */
+async function closeOtherAgentTabs(keep, keepColumn) {
   const keepKey = keep.toString();
-  const stale = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => {
-    const u = t.input instanceof vscode.TabInputText ? t.input.uri : null;
-    return u && u.scheme === SCHEME && u.toString() !== keepKey;
-  });
+  const stale = [];
+  for (const g of vscode.window.tabGroups.all) {
+    for (const t of g.tabs) {
+      const u = agentUriOf(t);
+      if (u && (u.toString() !== keepKey || g.viewColumn !== keepColumn)) stale.push(t);
+    }
+  }
   if (!stale.length) return;
-  for (const t of stale) contents.delete(t.input.uri.toString());
+  for (const t of stale) if (agentUriOf(t).toString() !== keepKey) contents.delete(agentUriOf(t).toString());
   try { await vscode.window.tabGroups.close(stale, true); } catch { /* 이미 닫힘 */ }
 }
 
@@ -223,12 +234,6 @@ async function restoreFocus(col) {
 }
 
 // ───────────────────────── 내장 브라우저 ─────────────────────────
-let browserTab = null; // 우리가 연 브라우저 탭
-
-function tabAlive(tab) {
-  return tab && vscode.window.tabGroups.all.some((g) => g.tabs.includes(tab));
-}
-
 function waitForNewTab(ms) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => { sub.dispose(); resolve(null); }, ms);
@@ -265,28 +270,29 @@ async function ensureBrowser(devUrl, agentUri, root) {
   if (!/^https?:$/.test(d.protocol) || !LOCAL_HOSTS.has(d.hostname)) return;
   let proxy;
   try { proxy = await ensureProxy(d.origin, root); } catch (e) { log.appendLine(`Relay address failed: ${e && e.message}`); return; }
+  // 이미 떠 있는 화면이 있으면 브라우저를 건드리지 않는다: 화면은 개발 서버의 자동 반영(HMR)으로,
+  // 번호는 그 화면의 연결로 간다. 다시 열면 VS Code가 탭을 새로 만들거나 페이지를 새로 불러온다.
+  if (proxy.viewers > 0) { log.appendLine(`브라우저 그대로 사용: ${proxy.origin}`); return; }
   const u = new URL(d.pathname + d.search, proxy.origin);
   const url = u.href;
 
-  if (tabAlive(browserTab)) {
-    const g = vscode.window.tabGroups.all.find((x) => x.tabs.includes(browserTab));
-    if (browserTab.isActive && g) return; // 이미 보이는 중: 개발 서버(HMR)가 알아서 갱신
-  }
+  // 여기까지 왔으면 연결된 화면이 없다(처음이거나 사용자가 닫음). 아직 못 읽은 탭이 남아 있을 수 있어
+  // "같은 중계 주소의 브라우저가 있으면 그걸 쓰라"(reuseUrlFilter)로 열고,
+  // 정말 새 탭이 생겼을 때만 에이전트 칸 아래로 옮긴다.
   const userCol = vscode.window.tabGroups.activeTabGroup.viewColumn;
-  const existed = tabAlive(browserTab);
+  const g = agentGroup();
   try {
-    if (!existed) {
-      // 에이전트 칸을 잠깐 활성화해서 그 칸에 열고, 아래 칸으로 옮긴다.
-      await vscode.window.showTextDocument(agentUri, { viewColumn: agentColumn, preserveFocus: false, preview: true });
-      const opened = waitForNewTab(5000);
-      await vscode.commands.executeCommand('workbench.action.browser.open', { url, reuseUrlFilter: u.origin });
-      browserTab = await opened;
+    // 새로 열릴 때 에이전트 칸에 생기도록 그 칸을 잠깐 활성화한다(초점은 끝에 되돌림).
+    if (g) await vscode.window.showTextDocument(agentUri, { viewColumn: g.viewColumn, preserveFocus: false, preview: true });
+    const opened = waitForNewTab(3000);
+    await vscode.commands.executeCommand('workbench.action.browser.open', { url, reuseUrlFilter: u.origin });
+    // 새 탭 알림은 명령이 끝난 직후 도착한다. 잠깐만 기다리고, 안 오면 기존 탭을 다시 쓴 것.
+    const fresh = await Promise.race([opened, sleep(400).then(() => null)]);
+    if (fresh) {
       await vscode.commands.executeCommand('workbench.action.moveEditorToBelowGroup');
-      browserTab = vscode.window.tabGroups.activeTabGroup.activeTab || browserTab;
-      log.appendLine(`브라우저 열림: ${u.origin} (탭 ${browserTab ? browserTab.label : '?'})`);
+      log.appendLine(`브라우저 열림: ${u.origin}`);
     } else {
-      await vscode.commands.executeCommand('workbench.action.browser.open', { url, reuseUrlFilter: u.origin });
-      log.appendLine(`브라우저 다시 보이기: ${u.origin}`);
+      log.appendLine(`브라우저 그대로 사용: ${u.origin}`);
     }
   } catch (e) {
     log.appendLine(`브라우저 열기 실패: ${e && e.message}`);

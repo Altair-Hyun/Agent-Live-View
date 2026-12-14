@@ -13,7 +13,7 @@ const TAG = `<script src="${PREFIX}overlay.js"></script>`;
 /**
  * @param {string} target Dev server address (e.g. http://127.0.0.1:5199)
  * @param {() => string} overlaySource Display script contents (read on every request)
- * @returns {Promise<{ origin: string, broadcast(ev: object): void, close(): void }>}
+ * @returns {Promise<{ origin: string, viewers: number, broadcast(ev: object): void, close(): void }>}
  */
 function createProxy(target, overlaySource) {
   const t = new URL(target);
@@ -82,6 +82,8 @@ function createProxy(target, overlaySource) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => resolve({
       get origin() { return origin(); },
+      // 번호 네모를 받으려고 연결해 있는 페이지 수(= 지금 떠 있는 브라우저 화면 수)
+      get viewers() { return clients.size; },
       broadcast(ev) {
         if (ev.type === 'marks') lastMarks = ev;
         if (ev.type === 'reset') lastMarks = null;
