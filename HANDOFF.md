@@ -20,10 +20,18 @@
 
 ## 2. 배포
 
-- **Marketplace에 올리기 (선택):** 다른 PC에서 확장 화면 검색으로 설치하려면 필요하다.
-  - 배포자(publisher) 계정과 Azure DevOps 토큰은 본인이 직접 만든다.
-  - `package.json`의 `publisher`는 지금 `altair`다. 이미 쓰이는 ID면 바꾼다.
-  - 같은 표시 이름 "Agent Live View"(x2Network)가 이미 있다. 같은 이름이 허용되는지 공식 문서로 먼저 확인한다.
+- **VS Code Marketplace에 올리기 (해야 함):** 다른 PC에서 확장 화면 검색으로 설치하고 자동 업데이트를 받으려면 필요하다.
+  - 사람이 직접 할 일 (계정·토큰은 에이전트가 대신 만들거나 입력하지 않는다):
+    1. 배포자 만들기: https://marketplace.visualstudio.com/manage 에 Microsoft 계정으로 로그인 → Create publisher → ID `altair`. 이미 쓰이는 ID면 다른 ID로 만들고 `package.json`의 `publisher`를 바꾼다.
+    2. 토큰 발급: https://dev.azure.com 에서 조직을 만든 뒤 사용자 설정 → Personal access tokens → New Token. Organization은 **All accessible organizations**, Scopes는 **Marketplace → Manage**.
+    3. 로그인: `npx --yes @vscode/vsce login altair`를 실행하고 토큰을 직접 붙여 넣는다.
+  - 그다음 에이전트가 할 일:
+    1. 패키지 확인: README 포함(아래 "릴리스 만들 때" 방법), 아이콘, 저장소 주소, 버전.
+    2. 올리기 전에 사용자에게 한 번 더 묻고 `vsce publish`. 버전을 올릴 때는 `vsce publish patch`처럼 쓴다.
+    3. 올라간 뒤 다른 PC에서 `Agent Live View`로 검색되는지 확인한다.
+  - 2026-12-14 확인: Marketplace에서 배포자 ID `altair`로 공개된 확장은 없었다(비어 있을 가능성이 높지만 확정은 아님).
+  - 같은 표시 이름 "Agent Live View"(x2Network)가 이미 있다. 공식 문서에서 표시 이름이 겹치면 안 된다는 내용은 못 찾았다. 확장은 `altair.agent-live-view`로 구분되니 올라갈 가능성이 높지만 가설이다. 거절되면 표시 이름을 바꾼다.
+  - 다른 PC에서도 훅 등록은 여전히 따로 해야 한다(아래 "훅 자동 등록" 참고).
 - **릴리스 만들 때:** `vsce`는 확장 폴더 안의 README만 읽는다. 루트 README를 `agent-live-view/README.md`로 잠깐 복사해 패키징하고 바로 지운다(그 경로는 `.gitignore`에 있음). 이미지·링크 경로는 `--baseImagesUrl`·`--baseContentUrl`로 GitHub 주소를 붙인다.
 
 ## 3. 기능
