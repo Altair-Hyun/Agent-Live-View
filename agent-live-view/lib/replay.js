@@ -49,17 +49,26 @@ function lineDiff(a, b) {
 }
 
 /**
- * 변경 전 → 후 작업 목록. 앞에서부터 차례로 적용하며, at은 "앞 작업이 이미 적용된 글"
- * 기준 위치다. 각 작업은 실제로 달라진 글자만 담는다.
+ * 전·후 글을 줄로 나누고, 앞뒤의 같은 줄(head·tail)을 뺀 가운데만 줄 단위로 비교한다.
+ * 재생 작업(diffOps)과 요청 기록의 줄 수·비교 출력이 함께 쓴다.
  */
-function diffOps(before, after) {
-  if (before === after) return [];
+function diffLines(before, after) {
   const a = splitLines(before), b = splitLines(after);
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   let tail = 0;
   while (tail < a.length - head && tail < b.length - head
     && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return { a, b, head, tail, mid: lineDiff(a.slice(head, a.length - tail), b.slice(head, b.length - tail)) };
+}
+
+/**
+ * 변경 전 → 후 작업 목록. 앞에서부터 차례로 적용하며, at은 "앞 작업이 이미 적용된 글"
+ * 기준 위치다. 각 작업은 실제로 달라진 글자만 담는다.
+ */
+function diffOps(before, after) {
+  if (before === after) return [];
+  const { a, head, mid } = diffLines(before, after);
 
   const ops = [];
   let cur = a.slice(0, head).join('').length;
@@ -74,7 +83,7 @@ function diffOps(before, after) {
     cur += s.length;
     del = []; ins = [];
   };
-  for (const [kind, line] of lineDiff(a.slice(head, a.length - tail), b.slice(head, b.length - tail))) {
+  for (const [kind, line] of mid) {
     if (kind === '=') { flush(); cur += line.length; }
     else if (kind === '-') del.push(line);
     else ins.push(line);
@@ -226,5 +235,5 @@ function typingPlan(text, { cps = 45, maxMs = 3500, rng = Math.random } = {}) {
 }
 
 module.exports = {
-  diffOps, applyOp, applyOps, insertedRanges, parsePatch, changesFromEvent, typingPlan, splitLines,
+  diffOps, diffLines, applyOp, applyOps, insertedRanges, parsePatch, changesFromEvent, typingPlan, splitLines,
 };

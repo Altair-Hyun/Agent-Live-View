@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 
 /** 확장 폴더 → 훅 폴더로 복사할 파일(질문·수정 훅과 그 훅이 쓰는 모듈) */
-const HOOK_FILES = ['edit-hook.js', 'prompt-hook.js', 'lib/marks.js', 'lib/replay.js', 'lib/devserver.js'];
+const HOOK_FILES = ['edit-hook.js', 'prompt-hook.js', 'history.js', 'lib/marks.js', 'lib/replay.js', 'lib/devserver.js', 'lib/history.js'];
 const MARK = 'agent-live-view'; // 우리 항목 알아보기: 명령·인자에 이 글자가 들어 있다(이전 쉘 방식 포함)
 
 const hooksHome = (home = os.homedir()) => path.join(home, '.claude', 'agent-live-view', 'hooks');

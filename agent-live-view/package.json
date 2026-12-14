@@ -115,6 +115,18 @@
           "default": true,
           "order": 8,
           "description": "Codex가 고친 것을 보여 준다."
+        },
+        "agentLiveView.historyMaxRequests": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 1,
+          "markdownDescription": "요청 기록을 프로젝트마다 최근 몇 개까지 남길지."
+        },
+        "agentLiveView.historyDays": {
+          "type": "integer",
+          "default": 15,
+          "minimum": 1,
+          "markdownDescription": "요청 기록을 며칠까지 남길지. 개수와 기간 중 하나라도 넘으면 오래된 것부터 지웁니다."
         }
       }
     }

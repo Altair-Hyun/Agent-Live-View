@@ -169,3 +169,10 @@ test('확장이 꺼져 있으면(켜짐 표시 없음·죽은 프로세스뿐) �
   markAlive(HOME);
   assert.strictEqual(fire(EDIT, VS).events.length, 1, '다시 켜지면 쓴다');
 });
+
+test('세션 ID와 대화 파일 위치를 담는다(요청 기록의 세션 이름·대화 열기용)', () => {
+  const r = one(fire({ ...EDIT, session_id: 'sess-1', transcript_path: '/tmp/t.jsonl' }, VS));
+  assert.deepStrictEqual(r.session, { id: 'sess-1', transcript: '/tmp/t.jsonl' });
+  const none = one(fire(EDIT, VS));
+  assert.deepStrictEqual(none.session, { id: null, transcript: null });
+});

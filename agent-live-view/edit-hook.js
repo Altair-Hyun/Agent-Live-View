@@ -65,6 +65,8 @@ async function buildEvent(input, env = process.env) {
     v: 1,
     agent: tool === 'apply_patch' || 'turn_id' in input ? 'Codex' : 'Claude Code',
     subagent: input.agent_type || null,
+    // 요청 기록에서 세션 이름을 읽고 원래 대화로 돌아가는 데 쓴다(Claude Code·Codex 공통 필드)
+    session: { id: input.session_id || null, transcript: input.transcript_path || null },
     tool,
     cwd: input.cwd,
     file: ti.file_path || null,

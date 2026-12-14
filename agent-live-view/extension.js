@@ -12,6 +12,7 @@ const os = require('os');
 const path = require('path');
 const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib/replay');
 const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs, markAlive } = require('./lib/marks');
+const history = require('./lib/history');
 const { createProxy } = require('./lib/proxy');
 const hookSetup = require('./lib/hooks-setup');
 
@@ -396,7 +397,7 @@ function clearCodeBadges() {
 
 /** Give this change's replay ops numbers, save them, and send them to the browser */
 function recordMarks(root, change, ops, agentLabel, color) {
-  if (!ops.length) return;
+  if (!ops.length) return [];
   const marks = loadMarks(root);
   const rel = path.relative(root, change.file) || path.basename(change.file);
   const fresh = ops.map((op, i) => {
@@ -409,6 +410,26 @@ function recordMarks(root, change, ops, agentLabel, color) {
   // 번호 네모를 꺼도 번호는 기록한다("번호로 말하기"만 따로 켜 둘 수 있게)
   if (cfg().get('numberBadges')) broadcast(root, { type: 'marks', marks: all, flash: fresh.map((m) => m.n) });
   log.appendLine(`Numbers ${fresh.map((m) => m.n).join(',')}: ${fresh.map((m) => m.label).join(' | ')}`);
+  return fresh;
+}
+
+// ───────────────────────── 요청 기록 ─────────────────────────
+const recorder = new history.Recorder();
+const historyLimits = () => ({ maxRequests: cfg().get('historyMaxRequests'), days: cfg().get('historyDays') });
+
+/** 재생한 수정 하나를 그 요청의 기록에 더한다. 기록이 실패해도 재생은 계속한다. */
+function recordHistory(ev, change, root, marks) {
+  try {
+    recorder.record({ root, agent: ev.agent || 'Agent', session: ev.session, file: change.file, before: change.before, after: change.after, marks, ts: ev.ts || Date.now() });
+  } catch (e) { log.appendLine(`기록 오류: ${e.message}`); }
+}
+
+/** 보관 기준(개수·기간)을 넘은 기록을 지운다 */
+function pruneHistory(root) {
+  try {
+    const n = root ? history.prune(root, historyLimits()) : history.pruneAll(historyLimits());
+    if (n) log.appendLine(`기록 정리: ${n}개 지움`);
+  } catch (e) { log.appendLine(`기록 정리 오류: ${e.message}`); }
 }
 
 /** When the prompt hook clears the numbers (new request), clear what's on screen too */
@@ -417,6 +438,8 @@ function checkResets() {
     if (fs.existsSync(marksFile(root))) continue;
     knownRoots.delete(root);
     staleRoots.add(root);
+    recorder.close(root);
+    pruneHistory(root);
     clearCodeBadges();
     broadcast(root, { type: 'reset' });
     log.appendLine('New request: numbers cleared');
@@ -450,7 +473,8 @@ async function playChange(ev, change, backlog) {
   await showAgentDoc(uri, languageId, root);
   if (ev.preview_url) await ensureBrowser(ev.preview_url, uri, root);
   // The browser updates right away through the dev server (HMR), so numbers go out before the replay
-  recordMarks(root, change, ops, label, AGENT_COLORS[agent] || '#A855F7');
+  const fresh = recordMarks(root, change, ops, label, AGENT_COLORS[agent] || '#A855F7');
+  if (ops.length) recordHistory(ev, change, root, fresh);
 
   status.set(`$(loading~spin) ${label} 입력 중…`, `${path.basename(change.file)} 재생 중`);
   const speed = 1 + backlog;                       // 밀려 있으면 빨리 따라잡는다
@@ -705,6 +729,7 @@ function activate(context) {
   syncPrefs();
   syncHookFiles();
   checkHooks(context);
+  setTimeout(() => pruneHistory(null), 0); // 켜질 때 오래된 기록 정리(시작을 늦추지 않게)
   log.appendLine(`시작: ${INBOX} 감시`);
   scanInbox();
 }

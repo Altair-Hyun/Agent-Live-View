@@ -146,9 +146,13 @@ function defaultHome() {
   return process.env.AGENT_LIVE_VIEW_HOME || path.join(os.homedir(), '.claude', 'agent-live-view');
 }
 
+/** 프로젝트 폴더 → 짧은 이름(번호·기록 파일을 프로젝트별로 나눌 때) */
+function projectId(root) {
+  return crypto.createHash('sha1').update(root).digest('hex').slice(0, 16);
+}
+
 function marksFile(root, home = defaultHome()) {
-  const id = crypto.createHash('sha1').update(root).digest('hex').slice(0, 16);
-  return path.join(home, 'marks', `${id}.json`);
+  return path.join(home, 'marks', `${projectId(root)}.json`);
 }
 
 function loadMarks(root, home) {
@@ -224,5 +228,5 @@ function projectRoot(dir) {
 
 module.exports = {
   describeOp, extractNumbers, formatContext, marksFile, loadMarks, saveMarks, resetMarks, projectRoot,
-  loadPrefs, savePrefs, writeJsonAtomic, defaultHome, markAlive, extensionRunning,
+  loadPrefs, savePrefs, writeJsonAtomic, defaultHome, markAlive, extensionRunning, projectId,
 };
