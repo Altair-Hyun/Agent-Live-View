@@ -8,7 +8,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { diffOps } = require('../lib/replay');
 const {
-  extractNumbers, describeOp, formatContext, marksFile, loadMarks, saveMarks, resetMarks,
+  extractNumbers, describeOp, formatContext, marksFile, loadMarks, saveMarks, resetMarks, loadPrefs, savePrefs,
 } = require('../lib/marks');
 
 const opsOf = (b, a) => diffOps(b, a);
@@ -147,4 +147,22 @@ test('prompt hook: broken input still exits quietly', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-'));
   assert.equal(runHook('not json', home), '');
   fs.rmSync(home, { recursive: true });
+});
+
+test('prefs: the extension saves its switches for the hooks; missing file means everything on', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-'));
+  assert.deepEqual(loadPrefs(home), {}, 'no file yet: nothing is switched off');
+  savePrefs({ numberReferences: false }, home);
+  assert.deepEqual(loadPrefs(home), { numberReferences: false });
+  fs.rmSync(home, { recursive: true });
+});
+
+test('prompt hook: with "number references" off, says nothing even for "#1", but still resets', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-'));
+  const proj = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'proj-')));
+  saveMarks(proj, [{ n: 1, file: `${proj}/a.js`, line: 1, endLine: 1, label: 'a', selectors: [], texts: [] }], home);
+  savePrefs({ numberReferences: false }, home);
+  assert.equal(runHook({ cwd: proj, prompt: 'Make #1 bigger' }, home), '');
+  assert.deepEqual(loadMarks(proj, home), [], 'numbers still start over with the next request');
+  fs.rmSync(home, { recursive: true }); fs.rmSync(proj, { recursive: true });
 });

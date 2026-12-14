@@ -184,10 +184,17 @@ Already have hooks on the same event? Just add another entry to the array.
 
 | Setting | Default | Description |
 |---|---|---|
-| `agentLiveView.enabled` | `true` | Turn the replay on or off (also via the **Agent Live View** status bar button) |
+| `agentLiveView.enabled` | `true` | Master switch (also via the **Agent Live View** status bar button) |
+| `agentLiveView.typingReplay` | `true` | Type edits out keystroke by keystroke; off shows the result at once |
 | `agentLiveView.typingSpeed` | `45` | Characters typed per second |
-| `agentLiveView.highlightSeconds` | `6` | How long changed lines stay highlighted |
+| `agentLiveView.highlightSeconds` | `6` | How long changed lines stay highlighted (`0` = off) |
 | `agentLiveView.openBrowser` | `true` | Open the built-in browser when a UI file changes |
+| `agentLiveView.numberBadges` | `true` | Numbered boxes in the browser, the "Changed this time" list and the code |
+| `agentLiveView.numberReferences` | `true` | Tell the agent what "#2" / "2번" points to |
+| `agentLiveView.agents.claudeCode` | `true` | Show edits made by Claude Code |
+| `agentLiveView.agents.codex` | `true` | Show edits made by Codex |
+
+Every switch is a checkbox in VS Code Settings — search for `agentLiveView`.
 
 | Environment variable | Description |
 |---|---|
@@ -204,7 +211,7 @@ Already have hooks on the same event? Just add another entry to the array.
 ## ✦ Development
 
 ```bash
-node --test agent-live-view/test/*.test.js   # extension: replay · numbers · relay (33 tests)
+node --test agent-live-view/test/*.test.js   # extension: replay · numbers · relay (35 tests)
 bash agent-live-view-edit.test.sh            # edit hook (14 tests)
 ```
 

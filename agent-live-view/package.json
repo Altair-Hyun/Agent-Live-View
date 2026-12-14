@@ -52,24 +52,58 @@
         "agentLiveView.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "에이전트 수정 재생을 켠다."
+          "description": "전체 켜기/끄기. 끄면 아무것도 보여 주지 않는다(아래 상태 표시줄의 Agent Live View를 눌러도 된다).",
+          "order": 0
+        },
+        "agentLiveView.typingReplay": {
+          "type": "boolean",
+          "default": true,
+          "order": 1,
+          "description": "타이핑 재생: 고친 내용을 한 글자씩 쳐서 보여 준다. 끄면 결과만 바로 보여 준다."
         },
         "agentLiveView.typingSpeed": {
           "type": "number",
           "default": 45,
           "minimum": 5,
-          "description": "초당 입력 글자 수."
+          "description": "초당 입력 글자 수.",
+          "order": 2
         },
         "agentLiveView.highlightSeconds": {
           "type": "number",
           "default": 6,
           "minimum": 0,
-          "description": "재생 뒤 바뀐 줄을 강조하는 시간(초)."
+          "description": "재생 뒤 바뀐 줄을 강조하는 시간(초). 0이면 강조하지 않는다.",
+          "order": 3
         },
         "agentLiveView.openBrowser": {
           "type": "boolean",
           "default": true,
-          "description": "화면 파일을 고치면 개발 서버를 내장 브라우저로 띄운다."
+          "description": "화면 파일을 고치면 개발 서버를 내장 브라우저로 띄운다.",
+          "order": 4
+        },
+        "agentLiveView.numberBadges": {
+          "type": "boolean",
+          "default": true,
+          "order": 5,
+          "description": "번호 네모: 바뀐 곳에 번호를 붙인다(브라우저 화면·Changed this time 목록·코드 줄 옆)."
+        },
+        "agentLiveView.numberReferences": {
+          "type": "boolean",
+          "default": true,
+          "order": 6,
+          "description": "번호로 말하기: \"2번\"·\"#2\"라고 하면 그 번호의 파일·줄·화면 요소를 에이전트에게 알려 준다."
+        },
+        "agentLiveView.agents.claudeCode": {
+          "type": "boolean",
+          "default": true,
+          "order": 7,
+          "description": "Claude Code가 고친 것을 보여 준다."
+        },
+        "agentLiveView.agents.codex": {
+          "type": "boolean",
+          "default": true,
+          "order": 8,
+          "description": "Codex가 고친 것을 보여 준다."
         }
       }
     }

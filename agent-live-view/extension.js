@@ -11,13 +11,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib/replay');
-const { describeOp, loadMarks, saveMarks, marksFile, projectRoot } = require('./lib/marks');
+const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs } = require('./lib/marks');
 const { createProxy } = require('./lib/proxy');
 
 const SCHEME = 'agent-live-view';
 const INBOX = path.join(os.homedir(), '.claude', 'agent-live-view', 'inbox');
 const STALE_MS = 60_000;
 const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
+/** 에이전트별 켜기/끄기 설정. 목록에 없는 에이전트는 늘 보여 준다 */
+const AGENT_SETTINGS = { 'Claude Code': 'agents.claudeCode', Codex: 'agents.codex' };
+const agentOn = (agent) => !AGENT_SETTINGS[agent] || cfg().get(AGENT_SETTINGS[agent]) !== false;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 let log;
@@ -194,13 +197,26 @@ function agentGroup() {
   return groups.find((g) => g.isActive) || groups[0] || null;
 }
 
+/**
+ * 에이전트 칸이 없을 때 열 자리. 새 칸을 만들면 다른 칸이 밀려나므로 있는 칸을 먼저 쓴다:
+ * 빈 칸 → 문서 탭이 있는 칸 중 맨 오른쪽(브라우저·설정만 있는 칸은 제외) → 칸이 하나뿐이면 오른쪽에 새로.
+ */
+function homeColumn() {
+  const groups = vscode.window.tabGroups.all;
+  const empty = groups.find((x) => x.tabs.length === 0);
+  if (empty) return empty.viewColumn;
+  const docGroups = groups.filter((x) => x.tabs.some((t) => t.input !== undefined));
+  if (groups.length > 1 && docGroups.length) return Math.max(...docGroups.map((x) => x.viewColumn));
+  return vscode.ViewColumn.Beside;
+}
+
 async function showAgentDoc(uri, languageId) {
   const doc = await vscode.workspace.openTextDocument(uri);
   if (languageId && doc.languageId !== languageId) {
     try { await vscode.languages.setTextDocumentLanguage(doc, languageId); } catch { /* 없는 언어면 그대로 */ }
   }
   const g = agentGroup();
-  const viewColumn = g ? g.viewColumn : vscode.ViewColumn.Beside;
+  const viewColumn = g ? g.viewColumn : homeColumn();
   // 미리 보기 탭으로 열어 다음 파일이 같은 자리를 차지하게 한다(에이전트 칸은 탭 하나).
   const ed = await vscode.window.showTextDocument(doc, { viewColumn, preserveFocus: true, preview: true });
   await closeOtherAgentTabs(uri, ed.viewColumn);
@@ -357,7 +373,8 @@ function recordMarks(root, change, ops, agentLabel, color) {
   const all = marks.concat(fresh);
   saveMarks(root, all);
   knownRoots.add(root);
-  broadcast(root, { type: 'marks', marks: all, flash: fresh.map((m) => m.n) });
+  // 번호 네모를 꺼도 번호는 기록한다("번호로 말하기"만 따로 켜 둘 수 있게)
+  if (cfg().get('numberBadges')) broadcast(root, { type: 'marks', marks: all, flash: fresh.map((m) => m.n) });
   log.appendLine(`Numbers ${fresh.map((m) => m.n).join(',')}: ${fresh.map((m) => m.label).join(' | ')}`);
 }
 
@@ -407,7 +424,8 @@ async function playChange(ev, change, backlog) {
   const d = decoTypes(agent);
   let text = before;
 
-  try {
+  // 타이핑 재생을 끄면 아래를 건너뛰고 바로 최종 내용을 보여 준다
+  if (cfg().get('typingReplay')) try {
     let ed = showCaret(uri, agent, label, ops.length ? ops[0].at : 0);
     if (!ed) throw new Error('closed');
     await sleep(350 / speed);
@@ -446,11 +464,15 @@ async function playChange(ev, change, backlog) {
   }
 
   if (text !== after) await setContent(uri, after); // 어떤 경우에도 최종 내용은 실제 파일과 같게
+  if (!cfg().get('typingReplay') && ops.length) { // 재생을 건너뛰었어도 바뀐 곳으로 화면은 옮긴다
+    const ed = editorFor(uri);
+    if (ed) follow(ed, ops[0].at, after);
+  }
   lastShown.set(change.file, after);
   const ranges = insertedRanges(ops);
   if (!ranges.length && ops.length) ranges.push([ops[0].at, ops[0].at]); // 지우기만 했으면 그 자리 줄
   setTimeout(() => clearCaret(uri, agent, label), 900);
-  applyCodeBadges(uri, change.file, root);
+  if (cfg().get('numberBadges')) applyCodeBadges(uri, change.file, root);
   highlight(uri, ranges, after, cfg().get('highlightSeconds')); // 기다리지 않음: 다음 재생과 겹쳐도 됨
   idleStatus();
 }
@@ -492,7 +514,9 @@ function scanInbox() {
     try { fs.renameSync(full, claimed); } catch { continue; }
     try { fs.unlinkSync(claimed); } catch { /* */ }
     if (!cfg().get('enabled')) continue;
-    queue.push(normalizeEvent(ev));
+    const n = normalizeEvent(ev);
+    if (!agentOn(n.agent)) continue;
+    queue.push(n);
   }
   pump();
 }
@@ -513,6 +537,25 @@ async function pump() {
   } finally {
     running = false;
     idleStatus();
+  }
+}
+
+// ───────────────────────── 설정 ─────────────────────────
+/** VS Code 밖에서 도는 질문 훅이 읽도록 켜기/끄기 값을 파일로 적어 둔다 */
+function syncPrefs() {
+  try { savePrefs({ numberReferences: cfg().get('numberReferences') !== false }); } catch (e) { log.appendLine(`설정 저장 실패: ${e.message}`); }
+}
+
+function onConfigChange(e) {
+  if (!e.affectsConfiguration('agentLiveView')) return;
+  idleStatus();
+  syncPrefs();
+  if (e.affectsConfiguration('agentLiveView.numberBadges')) {
+    const on = cfg().get('numberBadges');
+    if (!on) clearCodeBadges();
+    for (const root of knownRoots) {
+      broadcast(root, on ? { type: 'marks', marks: loadMarks(root), flash: [] } : { type: 'reset' });
+    }
   }
 }
 
@@ -547,7 +590,7 @@ function activate(context) {
       real.selection = new vscode.Selection(p, p);
       real.revealRange(new vscode.Range(p, p), vscode.TextEditorRevealType.InCenter);
     }),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agentLiveView')) idleStatus(); }),
+    vscode.workspace.onDidChangeConfiguration(onConfigChange),
     { dispose: () => { clearInterval(poll); if (watcher) watcher.close(); } },
     ...highlightTypes,
     { dispose: () => { for (const t of decoCache.values()) Object.values(t).forEach((x) => x.dispose()); } },
@@ -555,6 +598,7 @@ function activate(context) {
     { dispose: () => { for (const t of badgeCache.values()) t.dispose(); } },
     { dispose: () => { for (const p of proxies.values()) p.proxy.close(); } },
   );
+  syncPrefs();
   log.appendLine(`시작: ${INBOX} 감시`);
   scanInbox();
 }

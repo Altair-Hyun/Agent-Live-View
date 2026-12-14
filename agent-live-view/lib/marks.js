@@ -3,6 +3,7 @@
 // - extractNumbers: 사용자 메시지 속 "2번", "#2", "②" → [2]
 // - formatContext:  번호 → 에이전트가 읽을 위치 설명
 // - saveMarks/loadMarks/resetMarks: 프로젝트별 번호 저장(질문 훅과 확장이 함께 씀)
+// - savePrefs/loadPrefs: 켜기/끄기 설정을 훅에 전달
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -152,18 +153,34 @@ function loadMarks(root, home) {
   try { return JSON.parse(fs.readFileSync(marksFile(root, home), 'utf8')); } catch { return []; }
 }
 
-function saveMarks(root, marks, home) {
-  const f = marksFile(root, home);
+/** 본인만 읽는 폴더에 JSON을 통째로 바꿔 쓴다(읽는 쪽이 반쯤 쓴 파일을 보지 않게) */
+function writeJsonAtomic(f, data) {
   const dir = path.dirname(f);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
   const tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(marks), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
   fs.renameSync(tmp, f);
+}
+
+function saveMarks(root, marks, home) {
+  writeJsonAtomic(marksFile(root, home), marks);
 }
 
 function resetMarks(root, home) {
   try { fs.unlinkSync(marksFile(root, home)); } catch { /* 없음 */ }
+}
+
+// ── 켜기/끄기 (VS Code 설정을 확장이 적어 두면, VS Code 밖에서 도는 훅이 읽는다) ──
+const prefsFile = (home = defaultHome()) => path.join(home, 'prefs.json');
+
+/** 파일이 없거나 깨졌으면 {} = 모두 켜짐 */
+function loadPrefs(home) {
+  try { return JSON.parse(fs.readFileSync(prefsFile(home), 'utf8')) || {}; } catch { return {}; }
+}
+
+function savePrefs(prefs, home) {
+  writeJsonAtomic(prefsFile(home), prefs);
 }
 
 /** 프로젝트 기준 폴더: git 최상위, 아니면 그 폴더(실제 경로) */
@@ -177,4 +194,5 @@ function projectRoot(dir) {
 
 module.exports = {
   describeOp, extractNumbers, formatContext, marksFile, loadMarks, saveMarks, resetMarks, projectRoot,
+  loadPrefs, savePrefs,
 };
