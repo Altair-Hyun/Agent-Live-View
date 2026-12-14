@@ -114,11 +114,23 @@ ln -s ~/Lab/Agent-Live-View/agent-live-view        ~/.claude/hooks/agent-live-vi
 
 ### 2 · Install the extension
 
+**Easiest:** grab `agent-live-view-*.vsix` from the [latest release](https://github.com/Altair-Hyun/Agent-Live-View/releases/latest), then in VS Code open Extensions → `···` → **Install from VSIX…**
+
+Or from the command line:
+
+```bash
+code --install-extension agent-live-view-0.3.0.vsix
+```
+
+<details>
+<summary>Build it yourself</summary>
+
 ```bash
 cd ~/Lab/Agent-Live-View/agent-live-view
-npx --yes @vscode/vsce package --allow-missing-repository --skip-license --no-dependencies -o agent-live-view.vsix
+npx --yes @vscode/vsce package --skip-license --no-dependencies -o agent-live-view.vsix
 code --install-extension agent-live-view.vsix
 ```
+</details>
 
 ### 3 · Register the hooks
 

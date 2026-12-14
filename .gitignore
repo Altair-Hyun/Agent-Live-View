@@ -1,3 +1,4 @@
 *.vsix
 node_modules/
 .DS_Store
+agent-live-view/README.md

@@ -4,6 +4,11 @@
   "description": "Replays Claude Code & Codex edits keystroke by keystroke and numbers every change on screen — then fix anything by saying its number.",
   "icon": "media/icon.png",
   "publisher": "altair",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Altair-Hyun/Agent-Live-View"
+  },
+  "homepage": "https://github.com/Altair-Hyun/Agent-Live-View#readme",
   "version": "0.3.0",
   "private": true,
   "license": "UNLICENSED",
