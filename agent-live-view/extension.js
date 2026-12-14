@@ -1,5 +1,5 @@
 // Agent Live View
-// 훅(~/.claude/hooks/agent-live-view-edit.sh)이 남긴 전달 파일을 읽어, 에이전트가 고친 내용을
+// 수정 훅(edit-hook.js, ~/.claude/agent-live-view/hooks/에 복사돼 실행)이 남긴 전달 파일을 읽어, 에이전트가 고친 내용을
 // "재생 전용 보기 창"에서 사람이 타이핑하듯 보여 준다.
 //   - 이름 붙은 커서(Claude Code 주황 / Codex 파랑), 지울 부분은 잠깐 빨갛게 선택 후 삭제
 //   - 재생이 끝나면 바뀐 줄을 초록색으로 강조하고 서서히 옅어진다

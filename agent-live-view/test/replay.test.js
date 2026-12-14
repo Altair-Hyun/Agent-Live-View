@@ -1,5 +1,5 @@
 // 재생 계산 모듈 테스트 (VS Code 없이 실행)
-// 실행: node --test ~/.claude/hooks/agent-live-view/test/
+// 실행: node --test "agent-live-view/test/*.test.js" (저장소 맨 위에서)
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');

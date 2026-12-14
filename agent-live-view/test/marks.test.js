@@ -1,5 +1,5 @@
 // Tests for box numbers, mapping changes to screen elements, and the prompt hook
-// Run: node --test ~/.claude/hooks/agent-live-view/test/*.test.js
+// Run: node --test "agent-live-view/test/*.test.js" (from the repo root)
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
