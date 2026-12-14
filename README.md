@@ -45,7 +45,7 @@ No more "not that title, the button on the right…". Say the number, and the ag
 ### 🧘 Stays out of your way
 - Your real files are never touched. The replay runs in a read-only view.
 - Keyboard focus stays where you left it.
-- The agent pane is **a single tab** that switches files in place, so tabs never pile up.
+- Each file the agent edits in one request gets **its own tab** in the agent pane, so you can click back to earlier files (numbers included). The tabs are cleared when the next request starts editing.
 
 ## ✦ Layout
 

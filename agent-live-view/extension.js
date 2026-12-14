@@ -33,6 +33,10 @@ const norm = (s) => (typeof s === 'string' ? s.replace(/\r\n/g, '\n') : s);
 const contents = new Map();
 /** 가상 문서 → 실제 파일 경로 */
 const realFileOf = new Map();
+/** 가상 문서 → 프로젝트 폴더(탭을 바꿀 때 번호를 다시 붙이고, 새 요청 때 정리할 탭을 고르는 데 쓴다) */
+const rootOf = new Map();
+/** 새 요청이 시작된 프로젝트: 그 프로젝트의 다음 첫 수정 때 지난 요청의 재생 탭을 닫는다 */
+const staleRoots = new Set();
 /** 파일별 마지막으로 보여 준 최종 내용(Write에 원본이 없을 때의 시작점) */
 const lastShown = new Map();
 const changeEmitter = new vscode.EventEmitter();
@@ -210,35 +214,60 @@ function homeColumn() {
   return vscode.ViewColumn.Beside;
 }
 
-async function showAgentDoc(uri, languageId) {
+async function showAgentDoc(uri, languageId, root) {
   const doc = await vscode.workspace.openTextDocument(uri);
   if (languageId && doc.languageId !== languageId) {
     try { await vscode.languages.setTextDocumentLanguage(doc, languageId); } catch { /* 없는 언어면 그대로 */ }
   }
   const g = agentGroup();
   const viewColumn = g ? g.viewColumn : homeColumn();
-  // 미리 보기 탭으로 열어 다음 파일이 같은 자리를 차지하게 한다(에이전트 칸은 탭 하나).
-  const ed = await vscode.window.showTextDocument(doc, { viewColumn, preserveFocus: true, preview: true });
-  await closeOtherAgentTabs(uri, ed.viewColumn);
+  // 고정 탭으로 연다: 한 요청에서 고친 파일이 에이전트 칸에 탭으로 쌓인다.
+  const ed = await vscode.window.showTextDocument(doc, { viewColumn, preserveFocus: true, preview: false });
+  const newRequest = staleRoots.delete(root);
+  await closeOtherAgentTabs(uri, ed.viewColumn, (u) => {
+    const r = rootOf.get(u.toString());
+    return !r || (newRequest && r === root); // 프로젝트를 모르는 탭(창을 다시 불러온 뒤 빈 탭)이나 지난 요청 탭
+  });
   return ed;
 }
 
 /**
- * 에이전트 칸의 지금 문서 말고 남은 재생 탭을 닫는다: 다른 문서이거나, 같은 문서라도 다른 칸에 열린 것.
- * (미리 보기가 꺼져 있거나 탭이 고정된 경우, 배치가 바뀌어 다른 칸에 또 열린 경우 대비)
+ * 에이전트 칸 밖에 열린 재생 탭(배치가 바뀌어 다른 칸에 또 열린 것)과, isStale이 고른 지난 탭을 닫는다.
+ * 지금 재생할 문서는 에이전트 칸에서 닫지 않는다.
  */
-async function closeOtherAgentTabs(keep, keepColumn) {
+async function closeOtherAgentTabs(keep, keepColumn, isStale) {
   const keepKey = keep.toString();
   const stale = [];
   for (const g of vscode.window.tabGroups.all) {
     for (const t of g.tabs) {
       const u = agentUriOf(t);
-      if (u && (u.toString() !== keepKey || g.viewColumn !== keepColumn)) stale.push(t);
+      if (!u) continue;
+      const here = g.viewColumn === keepColumn;
+      if (!here || (u.toString() !== keepKey && isStale(u))) stale.push(t);
     }
   }
   if (!stale.length) return;
-  for (const t of stale) if (agentUriOf(t).toString() !== keepKey) contents.delete(agentUriOf(t).toString());
   try { await vscode.window.tabGroups.close(stale, true); } catch { /* 이미 닫힘 */ }
+}
+
+/** 재생 탭이 모두 닫힌 문서는 기억해 둔 내용도 버린다 */
+function forgetClosedDocs(e) {
+  const open = new Set();
+  for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) { const u = agentUriOf(t); if (u) open.add(u.toString()); }
+  for (const t of e.closed) {
+    const u = agentUriOf(t);
+    if (!u || open.has(u.toString())) continue;
+    contents.delete(u.toString()); realFileOf.delete(u.toString()); rootOf.delete(u.toString());
+  }
+}
+
+/** 재생 탭을 다시 보이게 하면(탭을 바꾸면) 편집기가 새로 만들어져 번호가 사라지므로 다시 붙인다 */
+function reapplyBadges(editors) {
+  if (!cfg().get('numberBadges')) return;
+  for (const ed of editors) {
+    const key = ed.document.uri.toString();
+    if (ed.document.uri.scheme === SCHEME && rootOf.has(key)) applyCodeBadges(ed.document.uri, realFileOf.get(key), rootOf.get(key));
+  }
 }
 
 const FOCUS_GROUP = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth']
@@ -383,6 +412,7 @@ function checkResets() {
   for (const root of [...knownRoots]) {
     if (fs.existsSync(marksFile(root))) continue;
     knownRoots.delete(root);
+    staleRoots.add(root);
     clearCodeBadges();
     broadcast(root, { type: 'reset' });
     log.appendLine('New request: numbers cleared');
@@ -404,6 +434,8 @@ async function playChange(ev, change, backlog) {
   const uri = virtualUri(change.file, agent);
   const key = uri.toString();
   realFileOf.set(key, change.file);
+  const root = projectRoot(path.dirname(change.file));
+  rootOf.set(key, root);
 
   const before = change.before, after = change.after;
   const ops = diffOps(before, after);
@@ -411,8 +443,7 @@ async function playChange(ev, change, backlog) {
 
   let languageId;
   try { languageId = (await vscode.workspace.openTextDocument(vscode.Uri.file(change.file))).languageId; } catch { /* 없으면 일반 글 */ }
-  await showAgentDoc(uri, languageId);
-  const root = projectRoot(path.dirname(change.file));
+  await showAgentDoc(uri, languageId, root);
   if (ev.preview_url) await ensureBrowser(ev.preview_url, uri, root);
   // The browser updates right away through the dev server (HMR), so numbers go out before the replay
   recordMarks(root, change, ops, label, AGENT_COLORS[agent] || '#A855F7');
@@ -591,6 +622,8 @@ function activate(context) {
       real.revealRange(new vscode.Range(p, p), vscode.TextEditorRevealType.InCenter);
     }),
     vscode.workspace.onDidChangeConfiguration(onConfigChange),
+    vscode.window.tabGroups.onDidChangeTabs(forgetClosedDocs),
+    vscode.window.onDidChangeVisibleTextEditors(reapplyBadges),
     { dispose: () => { clearInterval(poll); if (watcher) watcher.close(); } },
     ...highlightTypes,
     { dispose: () => { for (const t of decoCache.values()) Object.values(t).forEach((x) => x.dispose()); } },
