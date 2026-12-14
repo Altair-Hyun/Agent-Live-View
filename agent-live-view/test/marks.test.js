@@ -21,6 +21,13 @@ test('extractNumbers: finds "N번" and circled numbers, deduped and in order', (
   assert.deepEqual(extractNumbers(''), []);
 });
 
+test('extractNumbers: also understands "#N" (English), but not hex colors', () => {
+  assert.deepEqual(extractNumbers('Make #2 orange'), [2]);
+  assert.deepEqual(extractNumbers('#1 and # 3 look off, fix #1 first'), [1, 3]);
+  assert.deepEqual(extractNumbers('use #2a2a2a or #123456 here'), []);
+  assert.deepEqual(extractNumbers('#2 이랑 3번'), [2, 3]);
+});
+
 test('describeOp: a CSS change finds the selector of the rule it sits in', () => {
   const before = '.a {\n  color: red;\n}\n.page-bar-name {\n  font-weight: 600;\n}\n';
   const after = before.replace('600', '700');
@@ -86,7 +93,7 @@ test('formatContext: turns only the numbers asked for into context the agent can
     { n: 2, agent: 'Claude Code', file: '/p/src/styles.css', line: 84, endLine: 86, label: '.print-button', selectors: ['.print-button'], texts: [] },
   ];
   const ctx = formatContext(marks, [2], '/p');
-  assert.match(ctx, /2번 = src\/styles\.css 84-86번 줄/);
+  assert.match(ctx, /#2 = src\/styles\.css lines 84-86/);
   assert.match(ctx, /\.print-button/);
   assert.doesNotMatch(ctx, /App\.jsx/);
   assert.equal(formatContext(marks, [9], '/p'), '');
@@ -122,7 +129,7 @@ test('prompt hook: adds details for the number mentioned and resets the numbers'
   const out = runHook({ cwd: proj, prompt: '1번 더 크게 해줘', hook_event_name: 'UserPromptSubmit' }, home);
   const json = JSON.parse(out);
   assert.equal(json.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
-  assert.match(json.hookSpecificOutput.additionalContext, /1번 = src\/App\.jsx 3번 줄/);
+  assert.match(json.hookSpecificOutput.additionalContext, /#1 = src\/App\.jsx line 3/);
   assert.deepEqual(loadMarks(proj, home), [], 'numbers start over with the next request');
   fs.rmSync(home, { recursive: true }); fs.rmSync(proj, { recursive: true });
 });

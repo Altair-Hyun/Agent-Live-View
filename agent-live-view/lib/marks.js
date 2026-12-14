@@ -1,6 +1,6 @@
 // 번호 표시(marks): 바뀐 곳마다 번호를 붙이고, 화면 요소와 연결할 단서를 만든다.
 // - describeOp:    재생 작업(op) 하나 → { line, endLine, selectors, texts, label }
-// - extractNumbers: 사용자 메시지 속 "2번", "②" → [2]
+// - extractNumbers: 사용자 메시지 속 "2번", "#2", "②" → [2]
 // - formatContext:  번호 → 에이전트가 읽을 위치 설명
 // - saveMarks/loadMarks/resetMarks: 프로젝트별 번호 저장(질문 훅과 확장이 함께 씀)
 'use strict';
@@ -108,16 +108,17 @@ function describeOp(file, after, op) {
   return { line, endLine, selectors, texts, label: texts[0] || selectors[0] || fallback };
 }
 
-/** "2번", "3 번", "②" → 숫자 목록(순서 유지, 중복 제거) */
+/** "2번", "#2", "②" → 숫자 목록(나온 순서, 중복 제거). "#2a2a2a"·"#123456" 같은 색 코드는 제외 */
 function extractNumbers(prompt) {
-  const out = [];
   const s = String(prompt || '');
-  for (const m of s.matchAll(/(\d{1,3})\s*번/g)) out.push(Number(m[1]));
-  for (const ch of s) {
-    const i = CIRCLED.indexOf(ch);
-    if (i >= 0) out.push(i + 1);
-  }
-  return uniq(out).filter((n) => n > 0);
+  const hits = [];
+  for (const m of s.matchAll(/(\d{1,3})\s*번/g)) hits.push([m.index, Number(m[1])]);
+  for (const m of s.matchAll(/#\s?(\d{1,3})(?!\w)/g)) hits.push([m.index, Number(m[1])]);
+  [...s].forEach((ch, i) => {
+    const k = CIRCLED.indexOf(ch);
+    if (k >= 0) hits.push([i, k + 1]);
+  });
+  return uniq(hits.sort((a, b) => a[0] - b[0]).map((h) => h[1])).filter((n) => n > 0);
 }
 
 function formatContext(marks, numbers, root) {
@@ -127,14 +128,14 @@ function formatContext(marks, numbers, root) {
     if (!m) continue;
     const rel = root && m.file.startsWith(root + path.sep) ? m.file.slice(root.length + 1) : m.file;
     const lines = m.line === m.endLine ? `${m.line}` : `${m.line}-${m.endLine}`;
-    let row = `${n}번 = ${rel} ${lines}번 줄`;
+    let row = `#${n} = ${rel} ${m.line === m.endLine ? 'line' : 'lines'} ${lines}`;
     if (m.selectors && m.selectors.length) row += ` (${m.selectors.join(', ')})`;
-    if (m.texts && m.texts.length) row += ` — 화면 글자 '${m.texts[0]}'`;
-    if (m.agent) row += ` · ${m.agent}가 직전 요청에서 고친 곳`;
+    if (m.texts && m.texts.length) row += ` — on-screen text '${m.texts[0]}'`;
+    if (m.agent) row += ` · changed by ${m.agent} in the previous request`;
     rows.push(row);
   }
   if (!rows.length) return '';
-  return ['[Agent Live View] 사용자가 말한 번호는 브라우저·코드 칸에 표시된 "직전 요청에서 바뀐 곳" 번호입니다:', ...rows].join('\n');
+  return ['[Agent Live View] The numbers the user mentions refer to the numbered changes from the previous request, shown in the browser and the agent pane:', ...rows].join('\n');
 }
 
 // ── 저장 ──

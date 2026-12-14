@@ -1,7 +1,7 @@
 {
   "name": "agent-live-view",
   "displayName": "Agent Live View",
-  "description": "Claude Code·Codex가 고친 코드를 에이전트 칸에서 타이핑처럼 재생하고(이름 커서·바뀐 줄 강조), 화면 파일이면 개발 서버를 내장 브라우저로 띄운다. ~/.claude/hooks/agent-live-view-edit.sh 훅과 함께 쓴다.",
+  "description": "Replays Claude Code & Codex edits keystroke by keystroke and numbers every change on screen — then fix anything by saying its number.",
   "icon": "media/icon.png",
   "publisher": "altair",
   "version": "0.3.0",

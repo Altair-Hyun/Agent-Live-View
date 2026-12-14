@@ -1,156 +1,212 @@
-<p align="center"><img src="docs/altair.png" width="140" alt="Altair"></p>
+<p align="center">
+  <img src="docs/altair.png" width="120" alt="Altair">
+</p>
 
-# Agent Live View
+<h1 align="center">Agent Live View</h1>
 
-Claude Code·Codex가 승인 없이(바이패스 모드로) 일하는 동안, **무엇을 고치는지 VS Code 안에서 실시간으로 보여 주는** 도구입니다.
+<p align="center">
+  <b>Watch your AI agent write code — live, keystroke by keystroke, right inside VS Code.</b>
+</p>
 
-- 에이전트가 파일을 고치면 **에이전트 칸**(탭 하나)에 그 파일이 열리고, 바뀐 부분이 **한 글자씩 입력되듯 재생**됩니다. 커서에는 `Claude Code`(주황)·`Codex`(파랑) 이름표가 붙습니다.
-- 재생이 끝나면 바뀐 줄이 **6초간 초록색으로 강조**됩니다.
-- 화면 파일(JSX·CSS·HTML 등)을 고치면 개발 서버를 **VS Code 내장 브라우저**로 따로 띄우고, 바뀐 요소에 **번호 붙은 네모**를 표시합니다.
-- 결과가 마음에 들지 않으면 **"2번 주황색으로 바꿔줘"** 처럼 번호로 말하면 됩니다. 에이전트가 2번이 어느 파일·줄·요소인지 알고 고칩니다.
+<p align="center">
+  <img src="https://img.shields.io/badge/VS%20Code-1.90%2B-007ACC?logo=visualstudiocode&logoColor=white" alt="VS Code 1.90+">
+  <img src="https://img.shields.io/badge/Claude%20Code-supported-D97757" alt="Claude Code">
+  <img src="https://img.shields.io/badge/Codex-supported-3B82F6" alt="Codex">
+  <img src="https://img.shields.io/badge/dependencies-0-2EA44F" alt="zero dependencies">
+</p>
 
-실제 파일은 건드리지 않습니다. 재생은 읽기 전용 보기 창에서만 일어나고, 키보드 초점도 원래 쓰던 칸에 그대로 둡니다.
+---
 
-## 화면 구성
+Running Claude Code or Codex in bypass mode is fast. It is also blind: the files change, and you find out afterwards.
+
+**Agent Live View closes that gap.** The moment an agent edits a file, VS Code replays the edit beside you **one keystroke at a time**. If the change shows up on screen, the browser **marks the exact spot with a number**. Don't like it? Just say "**#2**, make it bigger".
+
+## ✦ What it does
+
+### ⌨️ Keystroke replay
+Edits aren't pasted in all at once. They're **typed out** like a person would, at about 45 characters per second, with a little natural jitter. Text about to be removed flashes red before it goes, and the view follows the caret.
+
+### 🏷️ A cursor with a name
+The caret carries a name tag: **`Claude Code`** in orange, **`Codex`** in blue. Subagents are labeled too, so you always know who touched what.
+
+### 🟩 Six-second highlight
+When the replay ends, the changed lines glow green for 6 seconds and then fade out. A numbered badge (①②③) stays at the end of each line.
+
+### 🔍 Numbered boxes in the browser
+Edit a UI file (JSX, CSS, HTML…) and your dev server opens in **VS Code's built-in browser**, in its own pane. Every changed element gets a **numbered green box**. Click an item in the floating "Changed this time" panel to jump to that spot.
+
+### 💬 Talk in numbers
+```
+You           ▸ Make #2 orange
+Agent receives ▸ #2 = src/styles.css line 82 (.page-bar-name)
+```
+No more "not that title, the button on the right…". Say the number, and the agent knows the **exact file, line and element**.
+
+### 🧘 Stays out of your way
+- Your real files are never touched. The replay runs in a read-only view.
+- Keyboard focus stays where you left it.
+- The agent pane is **a single tab** that switches files in place, so tabs never pile up.
+
+## ✦ Layout
 
 ```
-┌─────────────┬──────────────────────────────┐
-│             │ 에이전트 칸 (탭 하나)          │
-│ 내가 쓰는 칸 │  글자가 한 자씩 입력되며 재생  │
-│ (코드·      │  ▍Claude Code  ← 이름표 커서   │
-│  에이전트   │  바뀐 줄 6초 초록 강조, ① 번호  │
-│  터미널)    ├──────────────────────────────┤
-│             │ 내장 브라우저 (화면 파일일 때)  │
-│             │  ①┌────────┐  바뀐 곳에 번호 네모 │
-│             │   └────────┘  [이번에 바뀐 곳] │
-└─────────────┴──────────────────────────────┘
+┌──────────────────┬──────────────────────────────────┐
+│                  │  ◉ App.jsx · Claude Code          │
+│                  │                                   │
+│   Your pane      │    <button className="primary">   │
+│                  │      Save PDF▍Claude Code   ①      │
+│   code ·         │    </button>     ▲ typed live     │
+│   terminal ·     ├──────────────────────────────────┤
+│   agent chat     │  ◉ Built-in browser               │
+│                  │    ①┌──────────┐  ┌ Changed this time ┐│
+│                  │     │ Save PDF │  │ ① Save PDF        ││
+│                  │     └──────────┘  │ ② .page-title     ││
+│                  │                   └──────────────────┘│
+└──────────────────┴──────────────────────────────────┘
 ```
 
-## 구성
+## ✦ How it works
 
-VS Code 확장 하나와 에이전트 훅 두 개가 한 세트입니다. VS Code 확장은 에이전트가 무엇을 고쳤는지 알 방법이 없어서, 에이전트 쪽 훅이 알려 줍니다.
+```mermaid
+flowchart LR
+    A[Claude Code / Codex<br>edits a file] -->|PostToolUse hook| B[agent-live-view-edit.sh]
+    B -->|event file| C[(~/.claude/agent-live-view/inbox)]
+    C --> D[VS Code extension]
+    D --> E[Agent pane<br>keystroke replay + highlight]
+    D --> F[Relay server<br>127.0.0.1:random port]
+    F --> G[Built-in browser<br>numbered boxes]
+    H[You: '#2 …'] -->|UserPromptSubmit hook| I[prompt-hook.js]
+    I -->|file · line · element| A
+```
 
-| 파일 | 종류 | 하는 일 |
+| Piece | Type | Role |
 |---|---|---|
-| `agent-live-view/` | VS Code 확장 | 재생 칸, 이름 커서, 강조, 중계 주소, 브라우저 번호 네모 |
-| `agent-live-view-edit.sh` | 수정 훅 (`PostToolUse`) | 파일을 고칠 때마다 "누가·무엇을 고쳤는지"를 확장에 전달 |
-| `agent-live-view/prompt-hook.js` | 질문 훅 (`UserPromptSubmit`) | 메시지 속 "2번"을 위치 정보로 바꿔 에이전트에게 전달 |
+| `agent-live-view/` | VS Code extension | Replay, named cursor, highlight, relay server, numbered boxes |
+| `agent-live-view-edit.sh` | Edit hook (`PostToolUse`) | Tells the extension who changed which file, and how |
+| `agent-live-view/prompt-hook.js` | Prompt hook (`UserPromptSubmit`) | Turns "#N" in your message into a precise location for the agent |
 
-### 동작 흐름
+<details>
+<summary><b>Under the hood</b></summary>
 
-```
-에이전트가 파일 수정
- → agent-live-view-edit.sh: 누가·어느 파일·무엇을 + 개발 서버 주소를
-   ~/.claude/agent-live-view/inbox/ 에 작은 파일로 남김 (폴더 권한 700)
- → 확장: 그 폴더를 지켜보다가 자기 창 프로젝트의 파일이면
-   1. 에이전트 칸에서 타이핑 재생 + 이름 커서
-   2. 바뀐 줄 강조, 번호표
-   3. 화면 파일이면 중계 주소로 내장 브라우저를 띄우고 번호 네모 표시
+- **Why hooks?** A VS Code extension has no way to know what an agent just changed. So the agent's hook drops a small event file right after each edit, and the extension watches that folder. The folder is `chmod 700`, so other users can't read it.
+- **Multiple windows:** each event is picked up only by the window that has that file's project open.
+- **Building the replay:** before and after are diffed line by line, then narrowed down to characters inside each changed line. The difference is split into delete and type steps and played back in order.
+- **Relay server:** a tiny server bound to `127.0.0.1` sits in front of your dev server. It injects one `<script>` tag into HTML responses and passes hot-reload (HMR) connections straight through. **Your project code is never modified.**
+- **Matching changes to elements:** the visible text, `className` and CSS selectors of the changed lines are used to find elements on the page. It searches with the whole line's text first, then the changed fragment.
+- **Number lifetime:** numbers count up (1, 2, 3…) during one request and reset when you send the next message.
 
-사용자가 "2번 …" 메시지를 보냄
- → prompt-hook.js: 2번의 파일·줄·선택자·화면 글자를 메시지에 덧붙임
- → 번호를 비움 (다음 수정부터 다시 1번)
-```
+</details>
 
-**중계 주소:** 확장이 개발 서버 앞에 `127.0.0.1:임의 포트` 중계 서버를 띄웁니다. HTML 응답에 표시용 스크립트 한 줄을 넣고, 자동 갱신(HMR) 연결은 그대로 통과시킵니다. 프로젝트 코드는 바꾸지 않으며, 내 컴퓨터에서만 접속할 수 있습니다.
+## ✦ Install
 
-## 필요한 것
+**Requirements:** macOS · VS Code 1.90+ (the browser view needs a build with the integrated browser) · Node.js · `jq` `git` `curl` `lsof` · Claude Code or Codex running **inside** VS Code
 
-- macOS (Linux에서는 확인하지 않았습니다)
-- VS Code 1.90 이상. 브라우저 표시는 내장 브라우저(`Open Integrated Browser`)가 있는 버전이 필요합니다.
-- `jq`, `git`, `curl`, `lsof`, Node.js
-- Claude Code 또는 Codex를 **VS Code 안에서** 실행 (통합 터미널 또는 확장)
-
-## 설치
-
-### 1. 파일 두기
+### 1 · Get it
 
 ```bash
-git clone https://github.com/Altair-Hyun/Agent-Live-View.git
+git clone https://github.com/Altair-Hyun/Agent-Live-View.git ~/Lab/Agent-Live-View
 mkdir -p ~/.claude/hooks
-cp -R Agent-Live-View/agent-live-view-edit.sh Agent-Live-View/agent-live-view ~/.claude/hooks/
-chmod +x ~/.claude/hooks/agent-live-view-edit.sh
+ln -s ~/Lab/Agent-Live-View/agent-live-view-edit.sh ~/.claude/hooks/agent-live-view-edit.sh
+ln -s ~/Lab/Agent-Live-View/agent-live-view        ~/.claude/hooks/agent-live-view
 ```
 
-### 2. VS Code 확장 설치
+> Symlinks instead of copies: one `git pull` keeps the hooks up to date.
+
+### 2 · Install the extension
 
 ```bash
-cd ~/.claude/hooks/agent-live-view
+cd ~/Lab/Agent-Live-View/agent-live-view
 npx --yes @vscode/vsce package --allow-missing-repository --skip-license --no-dependencies -o agent-live-view.vsix
 code --install-extension agent-live-view.vsix
 ```
 
-설치 뒤 확장 화면에서 **Restart Extensions**를 누르거나 창을 다시 불러옵니다.
+### 3 · Register the hooks
 
-### 3. 훅 등록
-
-**Claude Code** — `~/.claude/settings.json`의 `hooks`에 추가:
-
-```json
-"PostToolUse": [
-  { "matcher": "Edit|Write|MultiEdit",
-    "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"", "timeout": 10 }] }
-],
-"UserPromptSubmit": [
-  { "hooks": [{ "type": "command", "timeout": 5,
-      "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
-]
-```
-
-**Codex** — `~/.codex/hooks.json`의 `hooks`에 추가:
+<details open>
+<summary><b>Claude Code</b> — <code>~/.claude/settings.json</code></summary>
 
 ```json
-"PostToolUse": [
-  { "matcher": "^apply_patch$",
-    "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"", "timeout": 10 }] }
-],
-"UserPromptSubmit": [
-  { "hooks": [{ "type": "command", "timeout": 5,
-      "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
-]
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "timeout": 10,
+          "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "timeout": 5,
+          "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
+    ]
+  }
+}
+```
+</details>
+
+<details>
+<summary><b>Codex</b> — <code>~/.codex/hooks.json</code></summary>
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "^apply_patch$",
+        "hooks": [{ "type": "command", "timeout": 10,
+          "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "timeout": 5,
+          "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
+    ]
+  }
+}
 ```
 
-Codex는 새 훅을 처음 한 번 신뢰해야 동작합니다(설정의 Hooks 또는 `/hooks`).
+Codex asks you to trust new hooks once (Settings → Hooks, or `/hooks`).
+</details>
 
-이미 같은 이벤트에 다른 훅이 있으면 배열에 항목을 하나 더 넣으면 됩니다.
+Already have hooks on the same event? Just add another entry to the array.
 
-## 사용
+**That's it.** Hand your agent a task and watch.
 
-- 평소처럼 VS Code 안에서 에이전트에게 일을 맡기면 됩니다.
-- 브라우저 오른쪽 아래 **"이번에 바뀐 곳"** 목록에서 항목을 누르면 그 위치로 이동해 다시 강조합니다.
-- 번호는 요청 하나 동안 1, 2, 3… 으로 쌓이고, 다음 메시지를 보내면 다시 1번부터 시작합니다.
-- 에이전트 칸 위의 **실제 파일 열기** 버튼으로 원본 파일로 바로 갈 수 있습니다.
-- 아래 상태 표시줄의 **Agent Live View**를 누르면 켜고 끌 수 있습니다.
+## ✦ Settings
 
-### 설정
-
-| 설정 | 기본값 | 설명 |
+| Setting | Default | Description |
 |---|---|---|
-| `agentLiveView.enabled` | `true` | 재생 켜기 |
-| `agentLiveView.typingSpeed` | `45` | 초당 입력 글자 수 |
-| `agentLiveView.highlightSeconds` | `6` | 바뀐 줄 강조 시간(초) |
-| `agentLiveView.openBrowser` | `true` | 화면 파일을 고치면 내장 브라우저 띄우기 |
+| `agentLiveView.enabled` | `true` | Turn the replay on or off (also via the **Agent Live View** status bar button) |
+| `agentLiveView.typingSpeed` | `45` | Characters typed per second |
+| `agentLiveView.highlightSeconds` | `6` | How long changed lines stay highlighted |
+| `agentLiveView.openBrowser` | `true` | Open the built-in browser when a UI file changes |
 
-훅만 잠시 끄려면 환경 변수 `AGENT_LIVE_VIEW_DISABLE=1`을 둡니다.
+| Environment variable | Description |
+|---|---|
+| `AGENT_LIVE_VIEW_DISABLE=1` | Temporarily disable the edit hook |
+| `AGENT_LIVE_VIEW_PREVIEW_URL` | Set the dev server URL yourself (auto-detected by default) |
 
-## 한계
+## ✦ Honest limits
 
-- 바뀐 부분을 화면 요소와 연결하는 것은 **추정**입니다. 바뀐 줄의 글자와 `className`, CSS 선택자로 찾습니다. 같은 글자가 여러 곳에 있으면 모두 표시되고, 로직만 바뀌어 보이는 요소가 없으면 목록에만 올라갑니다.
-- 재생은 "보여 주기 효과"입니다. 실제 파일은 이미 저장된 상태라, 브라우저는 재생보다 먼저 바뀔 수 있습니다.
-- 브라우저 주소창에는 개발 서버 주소 대신 중계 주소가 보입니다. 포트는 확장을 재시작할 때마다 바뀝니다.
+- **Matching changes to elements is a best guess.** If the same text appears in several places, all of them get marked. Logic-only changes with nothing visible only show up in the list.
+- **The replay is a reenactment.** The file is already saved, so the browser may update before the replay finishes.
+- **The address bar shows the relay URL.** Its port changes whenever the extension restarts.
+- Tested on macOS only.
 
-## 테스트
+## ✦ Development
 
 ```bash
-node --test agent-live-view/test/*.test.js   # 확장: 재생·번호·중계 주소
-bash agent-live-view-edit.test.sh                  # 수정 훅
+node --test agent-live-view/test/*.test.js   # extension: replay · numbers · relay (32 tests)
+bash agent-live-view-edit.test.sh            # edit hook (14 tests)
 ```
 
-## 제거
+No npm dependencies — just Node.js built-ins and the VS Code API.
+
+## ✦ Uninstall
 
 ```bash
 code --uninstall-extension altair.agent-live-view
 rm -rf ~/.claude/hooks/agent-live-view ~/.claude/hooks/agent-live-view-edit.sh ~/.claude/agent-live-view
 ```
 
-그리고 `~/.claude/settings.json`, `~/.codex/hooks.json`에서 위 훅 항목을 지웁니다.
+Then remove the hook entries from `~/.claude/settings.json` and `~/.codex/hooks.json`.
+
+---
+
+<p align="center"><sub>Made by <b>Altair</b> · built with Claude Code</sub></p>
