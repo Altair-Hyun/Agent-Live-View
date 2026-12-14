@@ -7,7 +7,7 @@
 const http = require('http');
 const net = require('net');
 
-const PREFIX = '/__follow_agent__/';
+const PREFIX = '/__agent_live_view__/';
 const TAG = `<script src="${PREFIX}overlay.js"></script>`;
 
 /**

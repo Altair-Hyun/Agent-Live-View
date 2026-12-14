@@ -1,5 +1,5 @@
 // Tests for box numbers, mapping changes to screen elements, and the prompt hook
-// Run: node --test ~/.claude/hooks/follow-agent/test/*.test.js
+// Run: node --test ~/.claude/hooks/agent-live-view/test/*.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -110,7 +110,7 @@ const HOOK = path.join(__dirname, '..', 'prompt-hook.js');
 function runHook(input, home) {
   return execFileSync(process.execPath, [HOOK], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
-    env: { PATH: process.env.PATH, HOME: os.homedir(), FOLLOW_AGENT_HOME: home },
+    env: { PATH: process.env.PATH, HOME: os.homedir(), AGENT_LIVE_VIEW_HOME: home },
     encoding: 'utf8',
   });
 }

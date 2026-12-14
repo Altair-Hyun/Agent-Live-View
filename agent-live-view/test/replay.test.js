@@ -1,5 +1,5 @@
 // 재생 계산 모듈 테스트 (VS Code 없이 실행)
-// 실행: node --test ~/.claude/hooks/follow-agent/test/
+// 실행: node --test ~/.claude/hooks/agent-live-view/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {

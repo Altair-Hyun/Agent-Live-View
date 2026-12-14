@@ -1,12 +1,12 @@
-// Follow Agent display script: runs only in pages opened through the relay address.
+// Agent Live View display script: runs only in pages opened through the relay address.
 // Changed places get a green box (fades after 6s) and a number badge (stays until the next request),
 // and the bottom-right panel lists "Changed this time". Drawn in a Shadow DOM so the page's styles are untouched.
 (() => {
-  if (window.__followAgent) return;
-  window.__followAgent = true;
+  if (window.__agentLiveView) return;
+  window.__agentLiveView = true;
 
   const FLASH_MS = 6000, FADE_MS = 1500, RETRY_MS = 2500;
-  const host = document.createElement('follow-agent-overlay');
+  const host = document.createElement('agent-live-view-overlay');
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
 <style>
@@ -222,6 +222,6 @@
   const mount = () => document.documentElement.appendChild(host);
   if (document.body) mount(); else addEventListener('DOMContentLoaded', mount);
 
-  const es = new EventSource('/__follow_agent__/events');
+  const es = new EventSource('/__agent_live_view__/events');
   es.onmessage = (m) => { try { apply(JSON.parse(m.data)); } catch { /* ignore */ } };
 })();

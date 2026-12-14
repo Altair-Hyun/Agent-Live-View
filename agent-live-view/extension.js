@@ -1,5 +1,5 @@
-// Follow Agent
-// 훅(~/.claude/hooks/follow-edit.sh)이 남긴 전달 파일을 읽어, 에이전트가 고친 내용을
+// Agent Live View
+// 훅(~/.claude/hooks/agent-live-view-edit.sh)이 남긴 전달 파일을 읽어, 에이전트가 고친 내용을
 // "재생 전용 보기 창"에서 사람이 타이핑하듯 보여 준다.
 //   - 이름 붙은 커서(Claude Code 주황 / Codex 파랑), 지울 부분은 잠깐 빨갛게 선택 후 삭제
 //   - 재생이 끝나면 바뀐 줄을 초록색으로 강조하고 서서히 옅어진다
@@ -14,15 +14,15 @@ const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib
 const { describeOp, loadMarks, saveMarks, marksFile, projectRoot } = require('./lib/marks');
 const { createProxy } = require('./lib/proxy');
 
-const SCHEME = 'follow-agent';
-const INBOX = path.join(os.homedir(), '.claude', 'follow-agent', 'inbox');
+const SCHEME = 'agent-live-view';
+const INBOX = path.join(os.homedir(), '.claude', 'agent-live-view', 'inbox');
 const STALE_MS = 60_000;
 const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 let log;
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
-const cfg = () => vscode.workspace.getConfiguration('followAgent');
+const cfg = () => vscode.workspace.getConfiguration('agentLiveView');
 const norm = (s) => (typeof s === 'string' ? s.replace(/\r\n/g, '\n') : s);
 
 // ───────────────────────── 재생 전용 문서 ─────────────────────────
@@ -371,7 +371,7 @@ const status = { item: null, set(text, tip) { this.item.text = text; this.item.t
 
 function idleStatus() {
   const on = cfg().get('enabled');
-  status.set(on ? '$(eye) Follow Agent' : '$(eye-closed) Follow Agent',
+  status.set(on ? '$(eye) Agent Live View' : '$(eye-closed) Agent Live View',
     on ? '에이전트 수정 재생: 켜짐 (눌러서 끄기)' : '에이전트 수정 재생: 꺼짐 (눌러서 켜기)');
 }
 
@@ -512,11 +512,11 @@ async function pump() {
 
 // ───────────────────────── 시작 ─────────────────────────
 function activate(context) {
-  log = vscode.window.createOutputChannel('Follow Agent');
+  log = vscode.window.createOutputChannel('Agent Live View');
   fs.mkdirSync(INBOX, { recursive: true, mode: 0o700 });
 
   status.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  status.item.command = 'followAgent.toggle';
+  status.item.command = 'agentLiveView.toggle';
   idleStatus();
   status.item.show();
 
@@ -527,11 +527,11 @@ function activate(context) {
   context.subscriptions.push(
     log, status.item, changeEmitter,
     vscode.workspace.registerTextDocumentContentProvider(SCHEME, provider),
-    vscode.commands.registerCommand('followAgent.toggle', async () => {
+    vscode.commands.registerCommand('agentLiveView.toggle', async () => {
       await cfg().update('enabled', !cfg().get('enabled'), vscode.ConfigurationTarget.Global);
       idleStatus();
     }),
-    vscode.commands.registerCommand('followAgent.openRealFile', async () => {
+    vscode.commands.registerCommand('agentLiveView.openRealFile', async () => {
       const ed = vscode.window.activeTextEditor;
       const file = ed && realFileOf.get(ed.document.uri.toString());
       if (!file) return;
@@ -541,7 +541,7 @@ function activate(context) {
       real.selection = new vscode.Selection(p, p);
       real.revealRange(new vscode.Range(p, p), vscode.TextEditorRevealType.InCenter);
     }),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('followAgent')) idleStatus(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agentLiveView')) idleStatus(); }),
     { dispose: () => { clearInterval(poll); if (watcher) watcher.close(); } },
     ...highlightTypes,
     { dispose: () => { for (const t of decoCache.values()) Object.values(t).forEach((x) => x.dispose()); } },

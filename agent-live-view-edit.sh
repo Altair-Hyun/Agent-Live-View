@@ -1,20 +1,20 @@
 #!/bin/bash
-# follow-edit.sh
+# agent-live-view-edit.sh
 # Claude Code / Codex가 파일을 고친 직후(PostToolUse 훅), "누가·어느 파일을·무엇으로 바꿨는지"와
 # (화면 파일이면) 켜진 개발 서버 주소를 전달 폴더에 남긴다.
-# VS Code의 Follow Agent 확장(~/.claude/hooks/follow-agent)이 이를 읽어
+# VS Code의 Agent Live View 확장(~/.claude/hooks/agent-live-view)이 이를 읽어
 # 에이전트 칸에 타이핑 재생 + 이름 커서 + 바뀐 줄 강조를 보여 주고, 내장 브라우저를 띄운다.
 #
 # 등록 위치: ~/.claude/settings.json, ~/.codex/hooks.json (PostToolUse)
-# 테스트:   bash ~/.claude/hooks/follow-edit.test.sh
-# 끄기:     FOLLOW_EDIT_DISABLE=1, 또는 두 설정 파일에서 이 훅 항목을 지운다.
+# 테스트:   bash ~/.claude/hooks/agent-live-view-edit.test.sh
+# 끄기:     AGENT_LIVE_VIEW_DISABLE=1, 또는 두 설정 파일에서 이 훅 항목을 지운다.
 #
 # 전달 파일에는 수정 내용(코드 일부)이 들어간다. 확장이 읽는 즉시 지우고,
 # 남은 파일은 1분 뒤 확장이 정리한다. 폴더는 본인만 읽을 수 있다(700).
 #
 # 무엇을 하든 exit 0, 출력 없음: 에이전트 작업을 절대 막지 않는다.
 
-[ -n "${FOLLOW_EDIT_DISABLE-}" ] && exit 0
+[ -n "${AGENT_LIVE_VIEW_DISABLE-}" ] && exit 0
 
 # 1) VS Code·Cursor 안에서 실행된 에이전트일 때만 동작한다.
 in_editor() {
@@ -46,12 +46,12 @@ files() {
 }
 
 # 3) 화면 파일이면 그 프로젝트에서 켜진 개발 서버 주소를 찾는다.
-#    FOLLOW_EDIT_PREVIEW_URL이 있으면 그 주소를 쓴다.
+#    AGENT_LIVE_VIEW_PREVIEW_URL이 있으면 그 주소를 쓴다.
 #    없으면: 프로젝트 폴더 안에서 실행된 프로세스가 열어 둔 TCP 포트 중 HTML을 돌려주는 첫 주소.
 UI_FILE_RE='\.(jsx|tsx|js|ts|mjs|cjs|vue|svelte|astro|css|scss|sass|less|html|htm|mdx)$'
 
 preview_url() { # $1 = 고친 파일
-  if [ -n "${FOLLOW_EDIT_PREVIEW_URL-}" ]; then echo "$FOLLOW_EDIT_PREVIEW_URL"; return; fi
+  if [ -n "${AGENT_LIVE_VIEW_PREVIEW_URL-}" ]; then echo "$AGENT_LIVE_VIEW_PREVIEW_URL"; return; fi
   local root
   root=$(git -C "$(dirname "$1")" rev-parse --show-toplevel 2>/dev/null) || root="$cwd"
   root=$(cd "$root" 2>/dev/null && pwd -P) || return
@@ -85,7 +85,7 @@ url=""
 [ -n "$ui_file" ] && url=$(preview_url "$ui_file")
 
 # 5) 전달 파일 쓰기: 임시 이름으로 쓴 뒤 옮겨서, 확장이 쓰다 만 파일을 읽지 않게 한다.
-inbox="${FOLLOW_AGENT_INBOX:-$HOME/.claude/follow-agent/inbox}"
+inbox="${AGENT_LIVE_VIEW_INBOX:-$HOME/.claude/agent-live-view/inbox}"
 mkdir -p "$inbox" && chmod 700 "$inbox" || exit 0
 name="$(date +%s)-$$-$RANDOM.json"
 tmp="$inbox/.tmp-$name"

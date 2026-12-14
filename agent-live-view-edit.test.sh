@@ -1,8 +1,8 @@
 #!/bin/bash
-# follow-edit.sh 테스트. 전달 폴더(inbox)에 남긴 이벤트 파일을 jq로 확인한다.
-# 실행: bash ~/.claude/hooks/follow-edit.test.sh
+# agent-live-view-edit.sh 테스트. 전달 폴더(inbox)에 남긴 이벤트 파일을 jq로 확인한다.
+# 실행: bash ~/.claude/hooks/agent-live-view-edit.test.sh
 set -u
-HOOK="$(cd "$(dirname "$0")" && pwd)/follow-edit.sh"
+HOOK="$(cd "$(dirname "$0")" && pwd)/agent-live-view-edit.sh"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 INBOX="$T/inbox"
@@ -21,7 +21,7 @@ bad() { fail=$((fail+1)); echo "FAIL - $1"; echo "       $2"; }
 fire() {
   local json="$2"; shift 2
   rm -rf "$INBOX"
-  printf '%s' "$json" | env -i PATH="$PATH" HOME="$HOME" FOLLOW_AGENT_INBOX="$INBOX" "$@" bash "$HOOK"
+  printf '%s' "$json" | env -i PATH="$PATH" HOME="$HOME" AGENT_LIVE_VIEW_INBOX="$INBOX" "$@" bash "$HOOK"
   CODE=$?
   EVENTS=$(ls "$INBOX" 2>/dev/null | grep -c '\.json$')
   EV=$(cat "$INBOX"/*.json 2>/dev/null | tail -1)
@@ -73,10 +73,10 @@ expect_none "존재하지 않는 파일은 무시한다"
 fire "" "not json" TERM_PROGRAM=vscode
 expect_none "깨진 입력이어도 실패하지 않는다"
 
-fire "" "$EDIT" TERM_PROGRAM=vscode FOLLOW_EDIT_PREVIEW_URL=http://127.0.0.1:5199/
+fire "" "$EDIT" TERM_PROGRAM=vscode AGENT_LIVE_VIEW_PREVIEW_URL=http://127.0.0.1:5199/
 expect "화면 파일(.tsx) + 미리보기 주소 지정: 주소를 함께 남긴다" '.preview_url == "http://127.0.0.1:5199/"'
 
-fire "" "{\"cwd\":\"$P\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P/docs/notes.md\",\"old_string\":\"hi\",\"new_string\":\"hello\"}}" TERM_PROGRAM=vscode FOLLOW_EDIT_PREVIEW_URL=http://127.0.0.1:5199/
+fire "" "{\"cwd\":\"$P\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P/docs/notes.md\",\"old_string\":\"hi\",\"new_string\":\"hello\"}}" TERM_PROGRAM=vscode AGENT_LIVE_VIEW_PREVIEW_URL=http://127.0.0.1:5199/
 expect "화면 파일이 아니면(.md) 미리보기 주소는 남기지 않는다" '.preview_url == null'
 
 PORT=$((52000 + RANDOM % 1000))

@@ -43,12 +43,12 @@ test('proxy: injects the display script only into HTML and fixes the length', as
   const p = await createProxy(origin, () => 'window.__fa = 1;');
   try {
     const { res, body } = await get(`${p.origin}/`);
-    assert.match(body, /<script src="\/__follow_agent__\/overlay\.js"><\/script><\/head>/);
+    assert.match(body, /<script src="\/__agent_live_view__\/overlay\.js"><\/script><\/head>/);
     assert.equal(Number(res.headers['content-length']), Buffer.byteLength(body));
     const api = JSON.parse((await get(`${p.origin}/api`)).body);
     assert.equal(api.host, new URL(origin).host, 'forwards the original server Host');
     assert.equal(api.enc, 'identity', 'requests uncompressed responses');
-    const js = await get(`${p.origin}/__follow_agent__/overlay.js`);
+    const js = await get(`${p.origin}/__agent_live_view__/overlay.js`);
     assert.equal(js.body, 'window.__fa = 1;');
     assert.match(js.res.headers['content-type'], /javascript/);
   } finally { p.close(); target.close(); }
@@ -92,7 +92,7 @@ test('proxy: sends change notices to connected pages (SSE), and the latest state
   try {
     p.broadcast({ type: 'marks', marks: [{ n: 1 }], flash: [1] });
     const got = await new Promise((resolve) => {
-      http.get(`${p.origin}/__follow_agent__/events`, (res) => {
+      http.get(`${p.origin}/__agent_live_view__/events`, (res) => {
         assert.match(res.headers['content-type'], /text\/event-stream/);
         let buf = '';
         res.on('data', (c) => {

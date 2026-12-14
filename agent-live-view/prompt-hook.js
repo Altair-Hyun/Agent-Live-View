@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 질문 훅(UserPromptSubmit) — Claude Code·Codex 공용
-// 사용자 메시지에 "2번" 같은 번호가 있으면, Follow Agent가 브라우저·코드 칸에 붙인
+// 사용자 메시지에 "2번" 같은 번호가 있으면, Agent Live View가 브라우저·코드 칸에 붙인
 // 그 번호의 위치(파일·줄·선택자·화면 글자)를 에이전트에게 덧붙여 준다.
 // 새 요청이 들어왔으므로 번호는 비운다(다음 수정부터 다시 1번).
 // 등록 위치: ~/.claude/settings.json, ~/.codex/hooks.json (UserPromptSubmit)

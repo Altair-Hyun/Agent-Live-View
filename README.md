@@ -32,16 +32,16 @@ VS Code 확장 하나와 에이전트 훅 두 개가 한 세트입니다. VS Cod
 
 | 파일 | 종류 | 하는 일 |
 |---|---|---|
-| `follow-agent/` | VS Code 확장 | 재생 칸, 이름 커서, 강조, 중계 주소, 브라우저 번호 네모 |
-| `follow-edit.sh` | 수정 훅 (`PostToolUse`) | 파일을 고칠 때마다 "누가·무엇을 고쳤는지"를 확장에 전달 |
-| `follow-agent/prompt-hook.js` | 질문 훅 (`UserPromptSubmit`) | 메시지 속 "2번"을 위치 정보로 바꿔 에이전트에게 전달 |
+| `agent-live-view/` | VS Code 확장 | 재생 칸, 이름 커서, 강조, 중계 주소, 브라우저 번호 네모 |
+| `agent-live-view-edit.sh` | 수정 훅 (`PostToolUse`) | 파일을 고칠 때마다 "누가·무엇을 고쳤는지"를 확장에 전달 |
+| `agent-live-view/prompt-hook.js` | 질문 훅 (`UserPromptSubmit`) | 메시지 속 "2번"을 위치 정보로 바꿔 에이전트에게 전달 |
 
 ### 동작 흐름
 
 ```
 에이전트가 파일 수정
- → follow-edit.sh: 누가·어느 파일·무엇을 + 개발 서버 주소를
-   ~/.claude/follow-agent/inbox/ 에 작은 파일로 남김 (폴더 권한 700)
+ → agent-live-view-edit.sh: 누가·어느 파일·무엇을 + 개발 서버 주소를
+   ~/.claude/agent-live-view/inbox/ 에 작은 파일로 남김 (폴더 권한 700)
  → 확장: 그 폴더를 지켜보다가 자기 창 프로젝트의 파일이면
    1. 에이전트 칸에서 타이핑 재생 + 이름 커서
    2. 바뀐 줄 강조, 번호표
@@ -68,16 +68,16 @@ VS Code 확장 하나와 에이전트 훅 두 개가 한 세트입니다. VS Cod
 ```bash
 git clone https://github.com/Altair-Hyun/Agent-Live-View.git
 mkdir -p ~/.claude/hooks
-cp -R Agent-Live-View/follow-edit.sh Agent-Live-View/follow-agent ~/.claude/hooks/
-chmod +x ~/.claude/hooks/follow-edit.sh
+cp -R Agent-Live-View/agent-live-view-edit.sh Agent-Live-View/agent-live-view ~/.claude/hooks/
+chmod +x ~/.claude/hooks/agent-live-view-edit.sh
 ```
 
 ### 2. VS Code 확장 설치
 
 ```bash
-cd ~/.claude/hooks/follow-agent
-npx --yes @vscode/vsce package --allow-missing-repository --skip-license --no-dependencies -o follow-agent.vsix
-code --install-extension follow-agent.vsix
+cd ~/.claude/hooks/agent-live-view
+npx --yes @vscode/vsce package --allow-missing-repository --skip-license --no-dependencies -o agent-live-view.vsix
+code --install-extension agent-live-view.vsix
 ```
 
 설치 뒤 확장 화면에서 **Restart Extensions**를 누르거나 창을 다시 불러옵니다.
@@ -89,11 +89,11 @@ code --install-extension follow-agent.vsix
 ```json
 "PostToolUse": [
   { "matcher": "Edit|Write|MultiEdit",
-    "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/follow-edit.sh\"", "timeout": 10 }] }
+    "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"", "timeout": 10 }] }
 ],
 "UserPromptSubmit": [
   { "hooks": [{ "type": "command", "timeout": 5,
-      "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/follow-agent/prompt-hook.js\"; exit 0" }] }
+      "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
 ]
 ```
 
@@ -102,11 +102,11 @@ code --install-extension follow-agent.vsix
 ```json
 "PostToolUse": [
   { "matcher": "^apply_patch$",
-    "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/follow-edit.sh\"", "timeout": 10 }] }
+    "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/agent-live-view-edit.sh\"", "timeout": 10 }] }
 ],
 "UserPromptSubmit": [
   { "hooks": [{ "type": "command", "timeout": 5,
-      "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/follow-agent/prompt-hook.js\"; exit 0" }] }
+      "command": "N=$(command -v node); [ -x \"$N\" ] && \"$N\" \"$HOME/.claude/hooks/agent-live-view/prompt-hook.js\"; exit 0" }] }
 ]
 ```
 
@@ -120,18 +120,18 @@ Codex는 새 훅을 처음 한 번 신뢰해야 동작합니다(설정의 Hooks 
 - 브라우저 오른쪽 아래 **"이번에 바뀐 곳"** 목록에서 항목을 누르면 그 위치로 이동해 다시 강조합니다.
 - 번호는 요청 하나 동안 1, 2, 3… 으로 쌓이고, 다음 메시지를 보내면 다시 1번부터 시작합니다.
 - 에이전트 칸 위의 **실제 파일 열기** 버튼으로 원본 파일로 바로 갈 수 있습니다.
-- 아래 상태 표시줄의 **Follow Agent**를 누르면 켜고 끌 수 있습니다.
+- 아래 상태 표시줄의 **Agent Live View**를 누르면 켜고 끌 수 있습니다.
 
 ### 설정
 
 | 설정 | 기본값 | 설명 |
 |---|---|---|
-| `followAgent.enabled` | `true` | 재생 켜기 |
-| `followAgent.typingSpeed` | `45` | 초당 입력 글자 수 |
-| `followAgent.highlightSeconds` | `6` | 바뀐 줄 강조 시간(초) |
-| `followAgent.openBrowser` | `true` | 화면 파일을 고치면 내장 브라우저 띄우기 |
+| `agentLiveView.enabled` | `true` | 재생 켜기 |
+| `agentLiveView.typingSpeed` | `45` | 초당 입력 글자 수 |
+| `agentLiveView.highlightSeconds` | `6` | 바뀐 줄 강조 시간(초) |
+| `agentLiveView.openBrowser` | `true` | 화면 파일을 고치면 내장 브라우저 띄우기 |
 
-훅만 잠시 끄려면 환경 변수 `FOLLOW_EDIT_DISABLE=1`을 둡니다.
+훅만 잠시 끄려면 환경 변수 `AGENT_LIVE_VIEW_DISABLE=1`을 둡니다.
 
 ## 한계
 
@@ -142,15 +142,15 @@ Codex는 새 훅을 처음 한 번 신뢰해야 동작합니다(설정의 Hooks 
 ## 테스트
 
 ```bash
-node --test follow-agent/test/*.test.js   # 확장: 재생·번호·중계 주소
-bash follow-edit.test.sh                  # 수정 훅
+node --test agent-live-view/test/*.test.js   # 확장: 재생·번호·중계 주소
+bash agent-live-view-edit.test.sh                  # 수정 훅
 ```
 
 ## 제거
 
 ```bash
-code --uninstall-extension altair.follow-agent
-rm -rf ~/.claude/hooks/follow-agent ~/.claude/hooks/follow-edit.sh ~/.claude/follow-agent
+code --uninstall-extension altair.agent-live-view
+rm -rf ~/.claude/hooks/agent-live-view ~/.claude/hooks/agent-live-view-edit.sh ~/.claude/agent-live-view
 ```
 
 그리고 `~/.claude/settings.json`, `~/.codex/hooks.json`에서 위 훅 항목을 지웁니다.

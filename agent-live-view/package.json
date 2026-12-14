@@ -1,10 +1,10 @@
 {
-  "name": "follow-agent",
-  "displayName": "Follow Agent",
-  "description": "Claude Code·Codex가 고친 코드를 에이전트 칸에서 타이핑처럼 재생하고(이름 커서·바뀐 줄 강조), 화면 파일이면 개발 서버를 내장 브라우저로 띄운다. ~/.claude/hooks/follow-edit.sh 훅과 함께 쓴다.",
+  "name": "agent-live-view",
+  "displayName": "Agent Live View",
+  "description": "Claude Code·Codex가 고친 코드를 에이전트 칸에서 타이핑처럼 재생하고(이름 커서·바뀐 줄 강조), 화면 파일이면 개발 서버를 내장 브라우저로 띄운다. ~/.claude/hooks/agent-live-view-edit.sh 훅과 함께 쓴다.",
   "icon": "media/icon.png",
   "publisher": "altair",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -17,11 +17,11 @@
   "contributes": {
     "commands": [
       {
-        "command": "followAgent.toggle",
-        "title": "Follow Agent: 켜기/끄기"
+        "command": "agentLiveView.toggle",
+        "title": "Agent Live View: 켜기/끄기"
       },
       {
-        "command": "followAgent.openRealFile",
+        "command": "agentLiveView.openRealFile",
         "title": "실제 파일 열기",
         "icon": "$(go-to-file)"
       }
@@ -29,39 +29,39 @@
     "menus": {
       "editor/title": [
         {
-          "command": "followAgent.openRealFile",
-          "when": "resourceScheme == follow-agent",
+          "command": "agentLiveView.openRealFile",
+          "when": "resourceScheme == agent-live-view",
           "group": "navigation"
         }
       ],
       "commandPalette": [
         {
-          "command": "followAgent.openRealFile",
-          "when": "resourceScheme == follow-agent"
+          "command": "agentLiveView.openRealFile",
+          "when": "resourceScheme == agent-live-view"
         }
       ]
     },
     "configuration": {
-      "title": "Follow Agent",
+      "title": "Agent Live View",
       "properties": {
-        "followAgent.enabled": {
+        "agentLiveView.enabled": {
           "type": "boolean",
           "default": true,
           "description": "에이전트 수정 재생을 켠다."
         },
-        "followAgent.typingSpeed": {
+        "agentLiveView.typingSpeed": {
           "type": "number",
           "default": 45,
           "minimum": 5,
           "description": "초당 입력 글자 수."
         },
-        "followAgent.highlightSeconds": {
+        "agentLiveView.highlightSeconds": {
           "type": "number",
           "default": 6,
           "minimum": 0,
           "description": "재생 뒤 바뀐 줄을 강조하는 시간(초)."
         },
-        "followAgent.openBrowser": {
+        "agentLiveView.openBrowser": {
           "type": "boolean",
           "default": true,
           "description": "화면 파일을 고치면 개발 서버를 내장 브라우저로 띄운다."

@@ -134,12 +134,12 @@ function formatContext(marks, numbers, root) {
     rows.push(row);
   }
   if (!rows.length) return '';
-  return ['[Follow Agent] 사용자가 말한 번호는 브라우저·코드 칸에 표시된 "직전 요청에서 바뀐 곳" 번호입니다:', ...rows].join('\n');
+  return ['[Agent Live View] 사용자가 말한 번호는 브라우저·코드 칸에 표시된 "직전 요청에서 바뀐 곳" 번호입니다:', ...rows].join('\n');
 }
 
 // ── 저장 ──
 function defaultHome() {
-  return process.env.FOLLOW_AGENT_HOME || path.join(os.homedir(), '.claude', 'follow-agent');
+  return process.env.AGENT_LIVE_VIEW_HOME || path.join(os.homedir(), '.claude', 'agent-live-view');
 }
 
 function marksFile(root, home = defaultHome()) {
