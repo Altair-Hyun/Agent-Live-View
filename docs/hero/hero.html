@@ -1,0 +1,171 @@
+<!doctype html>
+<!--
+  Source for docs/hero.gif, the animation at the top of the README / extension page.
+  Open with ?f=N to see frame N. The storyboard is the JSON in #steps below:
+  each step lists only what changes, plus how long that frame stays on screen (ms).
+  Re-render: python3 docs/hero/render.py
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Live View — hero</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.5; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .mock {
+    --m-bg: #1b1d27; --m-panel: #232634; --m-line: #2e3242; --m-text: #d4d7e1; --m-dim: #7b8194;
+    --m-cc: #D97757; --m-green: #2EA44F; --m-red: #f85149; --m-kw: #c792ea; --m-str: #a5d6a7; --m-tag: #7fb4ff;
+    width: 880px; background: var(--m-bg); color: var(--m-text);
+    border-radius: 14px; padding: 18px;
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px;
+  }
+  .pane { background: var(--m-panel); border-radius: 8px; overflow: hidden; border: 1px solid var(--m-line); display: flex; flex-direction: column; }
+  .pane-bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 11.5px; color: var(--m-dim); border-bottom: 1px solid var(--m-line); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--m-cc); box-shadow: 0 0 0 3px rgba(217,119,87,.18); }
+  .dot.g { background: var(--m-green); box-shadow: 0 0 0 3px rgba(46,164,79,.18); }
+  .pane-bar b { color: var(--m-text); font-weight: 600; }
+
+  .code { padding: 10px 0; font-size: 12px; line-height: 1.75; }
+  .ln { display: block; padding: 0 12px; white-space: pre; position: relative; }
+  .ln .n { display: inline-block; width: 22px; color: #4c5266; text-align: right; margin-right: 12px; }
+  .kw { color: var(--m-kw); } .tg { color: var(--m-tag); } .st { color: var(--m-str); }
+  .ln.live { background: rgba(217,119,87,.08); }
+  .ln.glow { background: rgba(46,164,79,.16); box-shadow: inset 2px 0 0 var(--m-green); }
+  .del { color: var(--m-text); }
+  .del.flash { color: #fff; background: rgba(248,81,73,.55); text-decoration: line-through; border-radius: 2px; }
+  .caret { display: inline-block; width: 2px; height: 1.25em; background: var(--m-cc); vertical-align: -3px; position: relative; }
+  .nametag { position: absolute; left: 0; top: -15px; white-space: nowrap; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 9.5px; font-weight: 600; line-height: 14px; background: var(--m-cc); color: #fff; padding: 0 5px; border-radius: 3px 3px 3px 0; }
+  .badge { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 700; background: var(--m-green); color: #fff; margin-left: 10px; vertical-align: -3px; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+
+  .addr { margin-left: auto; font-size: 10.5px; padding: 2px 8px; border-radius: 4px; background: var(--m-bg); color: var(--m-dim); }
+  .page { position: relative; flex: 1; padding: 14px; min-height: 190px; background: #f6f7fb; color: #1f2430; }
+  .pbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: #fff; border-radius: 6px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .pname { font-weight: 700; font-size: 14px; }
+  .pbtn { font-size: 11.5px; font-weight: 600; padding: 5px 10px; border-radius: 5px; background: #2563eb; color: #fff; }
+  .mark { position: relative; outline: 2px solid var(--m-green); outline-offset: 3px; border-radius: 3px; }
+  .mark i { position: absolute; top: -12px; left: -12px; font-style: normal; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; background: var(--m-green); color: #fff; }
+  .skel { height: 8px; border-radius: 4px; background: #e3e6ee; margin-top: 10px; }
+  .changed { position: absolute; right: 10px; bottom: 10px; background: #fff; border-radius: 6px; padding: 7px 9px; font-size: 10.5px; box-shadow: 0 4px 14px rgba(0,0,0,.14); min-width: 160px; }
+  .changed h4 { margin: 0 0 4px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; }
+  .changed div { display: flex; gap: 6px; align-items: center; padding: 1px 0; }
+  .changed .c { width: 14px; height: 14px; border-radius: 50%; background: var(--m-green); color: #fff; font-size: 9px; font-weight: 700; text-align: center; line-height: 14px; flex: none; }
+  .changed .f { color: #6b7280; margin-left: auto; padding-left: 8px; }
+
+  .chat { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; padding: 10px 12px; border-radius: 8px; background: var(--m-panel); border: 1px solid var(--m-line); }
+  .chat .who { color: var(--m-dim); }
+  .chat .hl { color: var(--m-green); font-weight: 600; }
+  .chat .prompt-caret { display: inline-block; width: 7px; height: 1.2em; background: #4c5266; vertical-align: -3px; }
+  .hidden { visibility: hidden; }
+</style>
+</head>
+<body>
+<div class="mock">
+  <div class="pane">
+    <div class="pane-bar"><span class="dot"></span><b>Toolbar.jsx</b> · Claude Code · read-only replay</div>
+    <div class="code mono">
+      <div class="ln"><span class="n">12</span><span class="kw">export function</span> Toolbar() {</div>
+      <div class="ln"><span class="n">13</span>  <span class="kw">return</span> (</div>
+      <div class="ln"><span class="n">14</span>    &lt;<span class="tg">div</span> className=<span class="st">"page-bar"</span>&gt;</div>
+      <div class="ln" id="l15"></div>
+      <div class="ln"><span class="n">16</span>      &lt;<span class="tg">button</span> className=<span class="st">"primary"</span>&gt;</div>
+      <div class="ln" id="l17"></div>
+      <div class="ln"><span class="n">18</span>      &lt;/<span class="tg">button</span>&gt;</div>
+      <div class="ln"><span class="n">19</span>    &lt;/<span class="tg">div</span>&gt;</div>
+    </div>
+  </div>
+
+  <div class="pane">
+    <div class="pane-bar"><span class="dot g"></span><b>Built-in browser</b><span class="addr mono">127.0.0.1:53817</span></div>
+    <div class="page">
+      <div class="pbar">
+        <span class="pname" id="title"></span>
+        <span class="pbtn" id="btn"></span>
+      </div>
+      <div class="skel" style="width:80%"></div>
+      <div class="skel" style="width:62%"></div>
+      <div class="skel" style="width:70%"></div>
+      <div class="changed" id="changed"></div>
+    </div>
+  </div>
+
+  <div class="chat mono">
+    <span class="who">You ▸</span><span id="you"></span>
+    <span class="who" id="agentWho">Agent receives ▸</span><span id="agent"><span class="hl">#2</span> = src/Toolbar.jsx line 17 (button.primary)</span>
+  </div>
+</div>
+
+<!--
+  State keys (each step overrides only what it lists):
+    caret  15 | 17           line holding the named cursor
+    t15    text typed into line 15, before "Report"
+    del17  "" | "flash" | "gone"   the old "Export" on line 17
+    t17    text typed into line 17
+    m1/m2  0 none · 1 glow + badge in code · 2 also boxed in the browser
+    chat   0 empty prompt · 1 your message · 2 plus what the agent receives
+-->
+<script type="application/json" id="steps">
+[
+  { "ms": 800, "caret": 15, "t15": "", "del17": "", "t17": "", "m1": 0, "m2": 0, "chat": 0 },
+  { "ms": 90,  "t15": "Q" },
+  { "ms": 90,  "t15": "Q4" },
+  { "ms": 300, "t15": "Q4 " },
+  { "ms": 350, "m1": 1 },
+  { "ms": 700, "m1": 2 },
+  { "ms": 500, "caret": 17, "del17": "flash" },
+  { "ms": 150, "del17": "gone" },
+  { "ms": 85,  "t17": "S" },
+  { "ms": 85,  "t17": "Sa" },
+  { "ms": 85,  "t17": "Sav" },
+  { "ms": 85,  "t17": "Save" },
+  { "ms": 85,  "t17": "Save " },
+  { "ms": 85,  "t17": "Save P" },
+  { "ms": 85,  "t17": "Save PD" },
+  { "ms": 300, "t17": "Save PDF" },
+  { "ms": 350, "m2": 1 },
+  { "ms": 1100, "m2": 2 },
+  { "ms": 800, "chat": 1 },
+  { "ms": 3000, "chat": 2 }
+]
+</script>
+<script>
+  const steps = JSON.parse(document.getElementById('steps').textContent);
+  const f = Math.max(0, Math.min(steps.length - 1, Number(new URLSearchParams(location.search).get('f') ?? steps.length - 1)));
+  const s = Object.assign({}, ...steps.slice(0, f + 1));
+
+  const caret = (line) => s.caret === line ? '<span class="caret"><span class="nametag">Claude Code</span></span>' : '';
+  const badge = (n, on) => on ? `<span class="badge">${n}</span>` : '';
+  const lineClass = (el, line, mark) => { el.className = 'ln' + (mark >= 1 ? ' glow' : s.caret === line ? ' live' : ''); };
+
+  const l15 = document.getElementById('l15');
+  l15.innerHTML = '<span class="n">15</span>      &lt;<span class="tg">h1</span> className=<span class="st">"page-bar-name"</span>&gt;'
+    + s.t15 + caret(15) + 'Report&lt;/<span class="tg">h1</span>&gt;' + badge(1, s.m1 >= 1);
+  lineClass(l15, 15, s.m1);
+
+  const l17 = document.getElementById('l17');
+  const old = s.del17 === 'gone' ? '' : `<span class="del${s.del17 === 'flash' ? ' flash' : ''}">Export</span>`;
+  l17.innerHTML = '<span class="n">17</span>        ' + old + s.t17 + caret(17) + badge(2, s.m2 >= 1);
+  lineClass(l17, 17, s.m2);
+
+  const title = document.getElementById('title');
+  title.innerHTML = s.m1 >= 2 ? '<i>1</i>Q4 Report' : 'Report';
+  title.classList.toggle('mark', s.m1 >= 2);
+  const btn = document.getElementById('btn');
+  btn.innerHTML = s.m2 >= 2 ? '<i>2</i>Save PDF' : 'Export';
+  btn.classList.toggle('mark', s.m2 >= 2);
+
+  const rows = [];
+  if (s.m1 >= 2) rows.push('<div><span class="c">1</span>Q4 Report<span class="f mono">Toolbar.jsx:15</span></div>');
+  if (s.m2 >= 2) rows.push('<div><span class="c">2</span>Save PDF<span class="f mono">Toolbar.jsx:17</span></div>');
+  const changed = document.getElementById('changed');
+  changed.innerHTML = '<h4>Changed this time</h4>' + rows.join('');
+  changed.classList.toggle('hidden', rows.length === 0);
+
+  document.getElementById('you').innerHTML = s.chat >= 1 ? '<span class="hl">#2</span> make it orange' : '<span class="prompt-caret"></span>';
+  document.getElementById('agentWho').classList.toggle('hidden', s.chat < 2);
+  document.getElementById('agent').classList.toggle('hidden', s.chat < 2);
+</script>
+</body>
+</html>

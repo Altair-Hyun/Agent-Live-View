@@ -15,6 +15,10 @@
   <img src="https://img.shields.io/badge/dependencies-0-2EA44F" alt="zero dependencies">
 </p>
 
+<p align="center">
+  <img src="docs/hero.gif" alt="Claude Code's named cursor types two edits into Toolbar.jsx; each changed line glows green and gets a number, the built-in browser boxes the same elements as ① and ②, and saying '#2 make it orange' tells the agent it means src/Toolbar.jsx line 17">
+</p>
+
 ---
 
 Running Claude Code or Codex in bypass mode is fast. It is also blind: the files change, and you find out afterwards.
