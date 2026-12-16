@@ -83,7 +83,7 @@ flowchart LR
 - **가상 문서:** 스킴 `agent-live-view`, 경로는 `실제경로 · 에이전트`. 내용은 메모리(`contents`)에 두고, 탭이 모두 닫히면 버립니다.
 - **칸·탭:** `agentGroup`(재생 문서가 열린 칸), `homeColumn`(없을 때 자리), `showAgentDoc`(고정 탭으로 열기), `closeOtherAgentTabs`(다른 칸 중복과 지난 요청 탭 정리).
 - **번호:** `recordMarks`가 번호를 매겨 저장하고 브라우저로 보냅니다. `checkResets`가 번호 파일이 사라진 것을 보고 새 요청으로 알아챕니다. `applyCodeBadges`가 줄 옆 번호를, `reapplyBadges`가 탭을 바꿀 때 다시 붙입니다.
-- **브라우저(`ensureBrowser`):** 중계 서버를 띄우고, 연결된 페이지가 없을 때만 `workbench.action.browser.open`으로 열고 새 탭이면 에이전트 칸 아래로 옮깁니다.
+- **브라우저(`ensureBrowser`):** 중계 서버를 띄우고, 연결된 페이지가 없을 때만 `workbench.action.browser.open`으로 열고 새 탭이면 에이전트 칸 오른쪽 열로 옮깁니다(없으면 새 열).
 
 ## 저장 위치
 
