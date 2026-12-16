@@ -143,6 +143,16 @@ code --install-extension agent-live-view.vsix
 ```
 </details>
 
+## ✦ Orca
+
+The same replay also runs inside [Orca](https://github.com/stablyai/orca), as a plugin in `orca-plugin/` (the VS Code extension is untouched). Edits made by Claude Code or Codex in an Orca chat or terminal are typed out in a right-sidebar panel, and UI changes open the web view as a right-hand split with the same numbered boxes.
+
+```bash
+orca plugin install ./orca-plugin   # approve the access Orca lists
+```
+
+Then press **Register** in the Agent Live View panel and start a new agent session. It keeps its own hooks and data (`~/.claude/orca-live-view`), so it never removes the VS Code extension's entries or vice versa. Details, limits and uninstall: [docs/08-orca-plugin.md](docs/08-orca-plugin.md) (Korean).
+
 ## ✦ Settings
 
 | Setting | Default | Description |

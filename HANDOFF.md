@@ -4,6 +4,22 @@
 
 다음에 이어서 할 일. 위에서부터 중요한 순서.
 
+## 0. Orca 플러그인 (orca-plugin/, 2026-12-16 첫 버전)
+
+설명은 [docs/08-orca-plugin.md](docs/08-orca-plugin.md), 설계는 [docs/superpowers/specs/2026-12-16-orca-plugin-design.md](docs/superpowers/specs/2026-12-16-orca-plugin-design.md)에 있다.
+
+- **눈으로 확인할 것:** 브라우저 칸(오른쪽 분할)과 패널이 열릴 때 키보드 초점이 채팅·터미널에 남는지. 아직 확인 못 함.
+- **보안 (VS Code 확장에도 해당):** 공유 `lib/proxy.js`는 `POST /__agent_live_view__/snapshot`을 인증하지 않고, 저장 화면을 중계 주소에서 다시 보여 준다. 그래서 다른 웹 페이지가 HTML을 심어 둘 수 있다(저장형 XSS).
+  - Orca 플러그인은 화면 저장을 꺼서 피했다. VS Code 확장(`extension.js`)은 아직 켜져 있다.
+  - 고치는 방법: 중계 서버마다 비밀 값을 만들어 `overlay.js`가 함께 보내게 하고 확인한다. `Origin`도 확인하고, 저장 화면에는 CSP를 붙인다.
+- **보안 (VS Code 확장):** `extension.js` `ensureBrowser`의 `new URL(d.pathname + d.search, proxy.origin)`은 경로가 `//`로 시작하면 다른 호스트로 간다. Orca 쪽(`orca-plugin/lib/browser.js`)은 고쳤다.
+- **기록 화면 (Orca 다음 버전):** 목록·다시 보기·전·후 화면·대화 이어 가기(`agent.resume`). 전·후 화면은 위 보안 문제를 고친 뒤에 켠다.
+- **배포:** 지금은 폴더 설치만 된다. Git·카탈로그로 내려면 정할 것이 있다.
+  - 태그 이름: `v*` 태그는 VS Code 릴리스가 쓰고 있다.
+  - 하위 폴더 설치가 되는지 확인해야 한다.
+  - 라이선스: 지금 `UNLICENSED`.
+- **Windows·Codex:** Windows의 `orca` 위치, Orca에서 Codex 훅·`apply_patch`가 오는지 확인 못 함.
+
 ## 1. README 꾸미기
 
 지금 README는 글만 있다. 첫 화면에서 "무엇을 하는 도구인지"가 한눈에 보이게 다듬는다.
