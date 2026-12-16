@@ -151,4 +151,14 @@ function createProxy(target, overlaySource, screens = {}) {
   });
 }
 
-module.exports = { createProxy, screenHtml, PREFIX };
+/** 개발 서버 주소의 경로·쿼리를 중계 주소에 옮겨 적는다.
+ *  new URL(경로, origin)은 '//evil.example/x'를 다른 호스트로 읽으므로 pathname·search만 바꾼다. */
+function relayUrl(devUrl, relayOrigin) {
+  const d = new URL(devUrl);
+  const u = new URL(relayOrigin);
+  u.pathname = d.pathname;
+  u.search = d.search;
+  return u.href;
+}
+
+module.exports = { createProxy, screenHtml, relayUrl, PREFIX };
