@@ -210,16 +210,11 @@ function agentGroup() {
 }
 
 /**
- * 에이전트 칸이 없을 때 열 자리. 새 칸을 만들면 다른 칸이 밀려나므로 있는 칸을 먼저 쓴다:
- * 빈 칸 → 문서 탭이 있는 칸 중 맨 오른쪽(브라우저·설정만 있는 칸은 제외) → 칸이 하나뿐이면 오른쪽에 새로.
+ * 에이전트 칸이 없을 때 열 자리: 1열. 코드는 1열에 탭으로 쌓이고, 웹 화면은 그 오른쪽 열(2열)에 연다(ensureBrowser).
+ * 한 번 열린 뒤에는 agentGroup()이 그 칸을 찾으므로 다른 파일을 고쳐도 같은 칸에 쌓인다.
  */
 function homeColumn() {
-  const groups = vscode.window.tabGroups.all;
-  const empty = groups.find((x) => x.tabs.length === 0);
-  if (empty) return empty.viewColumn;
-  const docGroups = groups.filter((x) => x.tabs.some((t) => t.input !== undefined));
-  if (groups.length > 1 && docGroups.length) return Math.max(...docGroups.map((x) => x.viewColumn));
-  return vscode.ViewColumn.Beside;
+  return vscode.ViewColumn.One;
 }
 
 async function showAgentDoc(uri, languageId, root, { replay = false } = {}) {
@@ -331,7 +326,7 @@ async function ensureBrowser(devUrl, agentUri, root) {
 
   // 여기까지 왔으면 연결된 화면이 없다(처음이거나 사용자가 닫음). 아직 못 읽은 탭이 남아 있을 수 있어
   // "같은 중계 주소의 브라우저가 있으면 그걸 쓰라"(reuseUrlFilter)로 열고,
-  // 정말 새 탭이 생겼을 때만 에이전트 칸 아래로 옮긴다.
+  // 정말 새 탭이 생겼을 때만 에이전트 칸 오른쪽 열로 옮긴다(오른쪽에 칸이 없으면 새 열이 생긴다).
   const userCol = vscode.window.tabGroups.activeTabGroup.viewColumn;
   const g = agentGroup();
   try {
@@ -342,7 +337,7 @@ async function ensureBrowser(devUrl, agentUri, root) {
     // 새 탭 알림은 명령이 끝난 직후 도착한다. 잠깐만 기다리고, 안 오면 기존 탭을 다시 쓴 것.
     const fresh = await Promise.race([opened, sleep(400).then(() => null)]);
     if (fresh) {
-      await vscode.commands.executeCommand('workbench.action.moveEditorToBelowGroup');
+      await vscode.commands.executeCommand('workbench.action.moveEditorToRightGroup');
       log.appendLine(`브라우저 열림: ${proxy.origin}`);
     } else {
       log.appendLine(`브라우저 그대로 사용: ${proxy.origin}`);
