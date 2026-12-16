@@ -9,11 +9,16 @@ const { execFile } = require('child_process');
 const DARWIN_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca';
 
 /** orca 실행 파일 위치. 없으면 null */
-function findOrca({ env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+function findOrca({ env = process.env, platform = process.platform, exists = fs.existsSync, execPath = process.execPath } = {}) {
   if (env.ORCA_CLI_COMMAND && exists(env.ORCA_CLI_COMMAND)) return env.ORCA_CLI_COMMAND;
   if (platform === 'darwin' && exists(DARWIN_BIN)) return DARWIN_BIN;
   const win = platform === 'win32';
   const P = win ? path.win32 : path.posix;
+  // Windows는 설치해도 PATH에 orca가 없다. 워커는 Orca.exe가 돌리므로(execPath) 그 옆의 resources\bin\orca.exe를 쓴다
+  if (win && execPath) {
+    const bundled = P.join(P.dirname(execPath), 'resources', 'bin', 'orca.exe');
+    if (exists(bundled)) return bundled;
+  }
   // Windows는 orca.exe만 찾는다: Node는 셸 없이 .cmd를 실행하지 못하고, 주소를 셸 인자로 넘기면 따옴표가 깨지기 쉽다
   const names = win ? ['orca.exe'] : ['orca'];
   const dirs = String(env.PATH || env.Path || '').split(win ? ';' : ':').filter(Boolean);

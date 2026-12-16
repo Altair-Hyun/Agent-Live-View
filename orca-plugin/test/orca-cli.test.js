@@ -22,6 +22,13 @@ test('findOrca: Windows는 PATH의 orca.exe', () => {
   assert.equal(findOrca({ env: { Path: 'C:\\a;C:\\Orca\\bin' }, platform: 'win32', exists: (p) => p === 'C:\\Orca\\bin\\orca.exe' }), 'C:\\Orca\\bin\\orca.exe');
 });
 
+test('findOrca: Windows는 워커를 돌리는 Orca.exe 옆의 resources\\bin\\orca.exe', () => {
+  // 설치해도 PATH에 orca가 없다. 워커는 Orca.exe가 돌리므로 그 옆에서 찾는다(2026-12-16 Windows 11 ARM에서 확인)
+  const exe = 'C:\\Users\\u\\AppData\\Local\\Programs\\orca\\Orca.exe';
+  const cli = 'C:\\Users\\u\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe';
+  assert.equal(findOrca({ env: { Path: 'C:\\Windows' }, platform: 'win32', execPath: exe, exists: (p) => p === cli }), cli);
+});
+
 test('findOrca: 아무 데도 없으면 null', () => {
   assert.equal(findOrca({ env: { PATH: '/a' }, platform: 'darwin', exists: () => false }), null);
 });
