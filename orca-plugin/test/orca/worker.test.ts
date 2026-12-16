@@ -5,11 +5,42 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { mountWorker, mockHost } from 'orca/testing';
 import * as worker from '../../worker.mjs';
 
+const require = createRequire(import.meta.url);
+const { buildEvent } = require('../../shared/edit-hook.js');
+const { writeJsonAtomic, loadMarks } = require('../../shared/lib/marks.js');
+
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'alv-worker-'));
 process.env.ORCA_LIVE_VIEW_HOME = home;
+
+// 가짜 orca 명령: 받은 인자를 기록하고 성공 답을 준다(워커가 켜질 때 ORCA_CLI_COMMAND로 찾는다)
+const fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alv-fake-orca-'));
+const fakeLog = path.join(fakeDir, 'calls.jsonl');
+const fakeOrca = path.join(fakeDir, 'orca');
+fs.writeFileSync(fakeOrca, `#!/usr/bin/env node
+const a = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(fakeLog)}, JSON.stringify(a) + '\\n');
+const result = a[0] === 'tab' && a[1] === 'list' ? { tabs: [] } : a[0] === 'tab' && a[1] === 'create' ? { browserPageId: 'p1' } : {};
+process.stdout.write(JSON.stringify({ ok: true, result }));
+`, { mode: 0o755 });
+process.env.ORCA_CLI_COMMAND = fakeOrca;
+const calls = () => (fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+/** 워커는 1초 간격·파일 감시로 전달 폴더를 읽는다: 조건이 될 때까지 기다린다(최대 8초) */
+async function until<T>(fn: () => T | undefined | null | false, ms = 8000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v as T;
+    if (Date.now() - t0 > ms) throw new Error('시간 초과');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 const alive = () => fs.existsSync(path.join(home, 'alive', String(process.pid)));
 
 async function mount() {
@@ -50,4 +81,37 @@ test('deactivate 뒤에는 살아 있다는 표시가 지워진다', async () =>
   assert.equal(alive(), true);
   await w.deactivate();
   assert.equal(alive(), false);
+});
+
+test('수정 이벤트 하나 → 패널 재생·번호 저장·패널 꺼내기·브라우저 오른쪽 분할 명령, 다시 연 패널은 결과를 받는다', async () => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-repo-')));
+  execFileSync('git', ['init', '-q', repo]);
+  const dev = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html><head></head><body><button>Save PDF</button></body></html>'); });
+  await new Promise<void>((r) => dev.listen(0, '127.0.0.1', () => r()));
+  const devUrl = `http://127.0.0.1:${(dev.address() as { port: number }).port}/`;
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'demo', project: null, projectId: null, path: repo, branch: 'main', hostId: 'local' }], truncated: false } }, settings: {} });
+  const w = await mountWorker(worker, { host });
+  try {
+    await w.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'main', displayName: 'demo', terminals: [] } });
+    const file = path.join(repo, 'src', 'App.jsx');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '<button>Save PDF</button>\n');
+    const ev = await buildEvent({ tool_name: 'Edit', cwd: repo, session_id: 's1', tool_input: { file_path: file, old_string: 'Save', new_string: 'Save PDF' } }, { AGENT_LIVE_VIEW_PREVIEW_URL: devUrl });
+    writeJsonAtomic(path.join(home, 'inbox', `${String(ev.ts).padStart(13, '0')}-1-1.json`), ev);
+
+    const play = await until(() => w.posts.find((p) => p.event === 'replay.play'));
+    const payload = play.payload as { rel: string; workspaceId: string; marks: { n: number }[] };
+    assert.equal(payload.rel, 'src/App.jsx');
+    assert.equal(payload.workspaceId, repo);
+    assert.deepEqual(payload.marks.map((m) => m.n), [1]);
+    assert.equal(loadMarks(repo, home).length, 1);
+    const sent = await until(() => (calls().some((a) => a[0] === 'tab' && a[1] === 'create') ? calls() : null));
+    assert.ok(sent.some((a) => JSON.stringify(a) === JSON.stringify(['plugin', 'open', 'local.agent-live-view', '--panel', 'replay', '--json'])));
+    const create = sent.find((a) => a[0] === 'tab' && a[1] === 'create')!;
+    assert.deepEqual(create.slice(4), ['--worktree', `path:${repo}`, '--split', 'right', '--json']);
+    assert.ok(!sent.flat().includes('--focus'));
+    const hello = await w.request('panel.hello') as { plays: { rel: string; typing: boolean }[]; focused: string };
+    assert.equal(hello.focused, repo);
+    assert.deepEqual(hello.plays.map((p) => [p.rel, p.typing]), [['src/App.jsx', false]]);
+  } finally { await w.deactivate(); dev.close(); }
 });

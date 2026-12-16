@@ -14,7 +14,8 @@ const { useOrcaHome, inboxDir } = require('./lib/home.js');
 const hooks = require('./lib/orca-hooks.js');
 const { findOrca, createCli } = require('./lib/orca-cli.js');
 const { createBrowser } = require('./lib/browser.js');
-const { createPipeline } = require('./lib/pipeline.js');
+const { createPipeline, webMarks } = require('./lib/pipeline.js');
+const { pickWorkspace, matchFocus } = require('./lib/workspaces.js');
 const { createProxies } = require('./lib/proxies.js');
 const { readSettings } = require('./lib/settings.js');
 const { createProxy } = require('./shared/lib/proxy.js');
@@ -72,18 +73,11 @@ export default function activate(orca) {
     st.listCache = { at: now, rows };
     return rows;
   }
-  const workspaceFor = async (root) => ((await workspaces()).some((w) => w.real === root) ? root : null);
+  /** 파일을 담는 워크스페이스(가장 긴 경로). git 하위 폴더·git이 아닌 폴더 워크스페이스도 된다 */
+  const workspaceFor = async (file) => pickWorkspace(await workspaces(), realp(file));
 
   async function updateFocus(ctx) {
-    let focused = null;
-    if (ctx) {
-      const rows = await workspaces();
-      const id = ctx.workspaceId ? String(ctx.workspaceId) : '';
-      const hit = rows.find((w) => w.id === id)
-        || rows.find((w) => id && id.endsWith(`::${w.path}`))
-        || rows.find((w) => w.name === ctx.displayName && w.branch === ctx.branch);
-      focused = hit ? hit.real : null;
-    }
+    const focused = ctx ? matchFocus(await workspaces(), ctx) : null;
     if (focused === st.focused) return;
     st.focused = focused;
     orca.panels.post('focus', { workspaceId: focused });
@@ -194,7 +188,7 @@ export default function activate(orca) {
     idle();
     if (prev.numberBadges !== next.numberBadges) {
       for (const root of pipeline.knownRoots()) {
-        proxies.broadcast(root, next.numberBadges ? { type: 'marks', marks: loadMarks(root, home), flash: [] } : { type: 'reset' });
+        proxies.broadcast(root, next.numberBadges ? { type: 'marks', marks: webMarks(loadMarks(root, home)), flash: [] } : { type: 'reset' });
       }
     }
     if (prev.historyMaxRequests !== next.historyMaxRequests || prev.historyDays !== next.historyDays) pipeline.pruneHistory(null);

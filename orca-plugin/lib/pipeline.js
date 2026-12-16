@@ -9,19 +9,24 @@
 const fs = require('fs');
 const nodePath = require('path');
 const { changesFromEvent, typingPlan } = require('../shared/lib/replay');
-const { describeOp, loadMarks, saveMarks, marksFile, projectRoot: sharedProjectRoot } = require('../shared/lib/marks');
+const { describeOp, loadMarks, saveMarks, marksFile, resetMarks, projectRoot: sharedProjectRoot } = require('../shared/lib/marks');
+const { UI_FILE_RE } = require('../shared/lib/devserver');
 const history = require('../shared/lib/history');
 const { inboxDir } = require('./home');
 
 const STALE_MS = 60_000;
-// 워커→패널 메시지는 256 KiB까지다. 글자 수가 아니라 UTF-8 바이트로 잰다(한글은 글자당 3바이트)
-const LARGE_BYTES = 200_000;
+// 워커→패널 메시지는 256 KiB까지다. 보낼 메시지를 직렬화한 UTF-8 바이트로 잰다(재생 단계·이스케이프 포함)
+const POST_MAX_BYTES = 250 * 1024;
 const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
 const OTHER_COLOR = '#A855F7';
 /** 에이전트별 켜기/끄기 설정. 목록에 없는 에이전트는 늘 보여 준다 */
 const AGENT_SETTINGS = { 'Claude Code': 'agentsClaudeCode', Codex: 'agentsCodex' };
 
 const norm = (s) => (typeof s === 'string' ? s.replace(/\r\n/g, '\n') : s);
+
+/** 웹 화면에 보낼 번호: 화면 파일(JSX·CSS·HTML·Vue 등)의 수정만. 나머지는 사이드바 패널에서만 보인다 */
+const webMarks = (marks) => marks.filter((m) => UI_FILE_RE.test(m.file || ''));
+const sizeOf = (x) => Buffer.byteLength(JSON.stringify(x));
 
 function normalizeEvent(ev) {
   const out = { ...ev };
@@ -58,6 +63,7 @@ function createPipeline(deps) {
   const current = new Map();     // `${root}\0${file}` → 이번 요청의 그 파일 마지막 재생
   const rootByOrigin = new Map(); // 개발 서버 origin → 프로젝트(화면을 기록에 붙일 때)
   const nextBefore = new Map();  // 프로젝트 → 다음 요청의 "전" 화면 후보
+  const rootsBySession = new Map(); // 세션 → 그 세션이 이번 요청에서 고친 프로젝트들(세션 폴더 밖 프로젝트도 함께 새 요청으로)
   const queue = [];
   let pumping = null;
   let seq = 0;
@@ -116,29 +122,32 @@ function createPipeline(deps) {
     const color = AGENT_COLORS[agent] || OTHER_COLOR;
     const root = projectRoot(P.dirname(change.file));
     const rel = relOf(root, change.file);
-    const workspaceId = await deps.workspaceFor(root);
+    // 워크스페이스: 이 파일을 담는 Orca 워크스페이스의 경로(없으면 null). git 하위 폴더나 git이 아닌 폴더도 된다
+    const workspaceId = await deps.workspaceFor(change.file);
+    const sid = ev.session && ev.session.id;
+    if (sid) { if (!rootsBySession.has(sid)) rootsBySession.set(sid, new Set()); rootsBySession.get(sid).add(root); }
     const { ops } = change;
 
     let preview = null;
     try { preview = ev.preview_url ? new URL(ev.preview_url).origin : null; } catch { /* 주소 아님 */ }
     // 브라우저 칸을 먼저: 번호가 그 화면으로 가게(VS Code와 같은 순서). Orca 워크스페이스가 아니면 열 곳이 없다
-    if (preview && workspaceId !== null && s.openBrowser) await openWeb(root, ev.preview_url, preview);
+    if (preview && workspaceId !== null && s.openBrowser) await openWeb(root, workspaceId, ev.preview_url, preview);
     const { fresh, all } = recordMarks(root, change, ops, label, color, rel);
     if (ops.length) recordHistory(ev, change, root, fresh, preview);
     lastShown.set(change.file, change.after);
 
-    const afterBytes = Buffer.byteLength(change.after);
-    const large = Buffer.byteLength(change.before) + afterBytes > LARGE_BYTES;
-    const tooBig = afterBytes > LARGE_BYTES; // 결과만으로도 넘으면 내용 없이 보낸다(패널은 "커서 보여 주지 않음")
     const budget = Math.min(3500, Math.max(400, 6000 / Math.max(1, ops.length)));
     const play = {
       id: `${ev.ts || now()}-${++seq}`, root, workspaceId, file: change.file, rel, agent, label, color,
       newRequest: staleRoots.delete(root), typing: s.typingReplay !== false, highlightSeconds: Number(s.highlightSeconds) || 0,
-      before: large ? null : change.before, after: tooBig ? null : change.after,
-      ops: large ? null : ops.map((op) => ({ at: op.at, del: op.del, ins: op.ins, steps: typingPlan(op.ins, { cps: s.typingSpeed, maxMs: budget }) })),
+      before: change.before, after: change.after,
+      ops: ops.map((op) => ({ at: op.at, del: op.del, ins: op.ins, steps: typingPlan(op.ins, { cps: s.typingSpeed, maxMs: budget }) })),
       marks: s.numberBadges ? all.filter((m) => m.file === change.file).map((m) => ({ n: m.n, line: m.line, color: m.color })) : [],
-      large,
+      large: false,
     };
+    // 한도를 넘으면 재생 없이 결과만, 결과만으로도 넘으면 내용 없이(패널은 "커서 보여 주지 않음")
+    if (sizeOf(play) > POST_MAX_BYTES) Object.assign(play, { large: true, before: null, ops: null });
+    if (sizeOf(play) > POST_MAX_BYTES) play.after = null;
     // 보고 있는 워크스페이스의 이번 요청 첫 수정이면 패널을 앞으로(재생을 놓치지 않게). 보내기 전에 열어 둔다
     if (workspaceId !== null && workspaceId === deps.focused() && !panelShown.has(root)) {
       panelShown.add(root);
@@ -149,11 +158,12 @@ function createPipeline(deps) {
     current.set(`${root}\0${change.file}`, play);
   }
 
-  async function openWeb(root, devUrl, origin) {
+  /** 중계 서버는 프로젝트(번호) 단위, 브라우저 칸은 그 파일의 워크스페이스에 연다 */
+  async function openWeb(root, workspace, devUrl, origin) {
     try {
       const proxy = await deps.proxies.ensure(origin, root);
       rootByOrigin.set(origin, root);
-      const r = await deps.browser.ensure({ root, devUrl, proxy });
+      const r = await deps.browser.ensure({ root: workspace, devUrl, proxy });
       if (r.action === 'fallback') { fallback = r.url; deps.post('state', { fallbackUrl: r.url }); }
     } catch (e) { log(`브라우저 칸 오류: ${e.message}`); }
   }
@@ -169,7 +179,9 @@ function createPipeline(deps) {
     const all = marks.concat(fresh);
     saveMarks(root, all, home);
     knownRoots.add(root);
-    if (deps.settings().numberBadges) deps.proxies.broadcast(root, { type: 'marks', marks: all, flash: fresh.map((m) => m.n) });
+    // 웹 화면에는 화면 파일의 번호만 보낸다. 이번 수정이 화면 파일이 아니면 웹 화면은 그대로 둔다
+    const web = webMarks(fresh);
+    if (deps.settings().numberBadges && web.length) deps.proxies.broadcast(root, { type: 'marks', marks: webMarks(all), flash: web.map((m) => m.n) });
     return { fresh, all };
   }
 
@@ -214,8 +226,14 @@ function createPipeline(deps) {
 
   /** 질문 훅이 번호를 비웠으면(새 요청) 화면의 번호도 비우고 새 요청으로 표시한다 */
   function checkResets() {
-    for (const root of [...knownRoots]) {
-      if (fs.existsSync(marksFile(root, home))) continue;
+    const resets = [...knownRoots].filter((root) => !fs.existsSync(marksFile(root, home)));
+    // 질문 훅은 세션 폴더(cwd)의 번호만 비운다. 그 세션이 세션 폴더 밖에서 고친 프로젝트도 함께 새 요청으로
+    for (const [sid, roots] of [...rootsBySession]) {
+      if (!resets.some((r) => roots.has(r))) continue;
+      for (const r of roots) if (!resets.includes(r) && knownRoots.has(r)) { resetMarks(r, home); resets.push(r); }
+      rootsBySession.delete(sid);
+    }
+    for (const root of resets) {
       knownRoots.delete(root);
       staleRoots.add(root);
       panelShown.delete(root);
@@ -239,4 +257,4 @@ function createPipeline(deps) {
   };
 }
 
-module.exports = { createPipeline, normalizeEvent, STALE_MS, LARGE_BYTES, AGENT_COLORS };
+module.exports = { createPipeline, normalizeEvent, webMarks, STALE_MS, POST_MAX_BYTES, AGENT_COLORS };

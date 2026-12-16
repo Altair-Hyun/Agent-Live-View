@@ -148,3 +148,15 @@ test('복사한 훅 폴더(installHookFiles)에서 수정·질문 훅이 그대�
     assert.match(JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext, /#2 = src\/App\.jsx/);
   } finally { stop(); }
 });
+
+test('복사한 훅 폴더에 모듈 일부가 없어도(지운 도중 등) 수정·질문 훅은 출력 없이 exit 0', () => {
+  const dest = path.join(tmp('alv-oh-'), 'hooks');
+  fs.mkdirSync(path.join(dest, 'hooks'), { recursive: true });
+  for (const f of ['orca-edit-hook.js', 'orca-prompt-hook.js']) fs.copyFileSync(path.join(HOOKS, f), path.join(dest, 'hooks', f)); // lib/·shared/ 없음
+  for (const f of ['orca-edit-hook.js', 'orca-prompt-hook.js']) {
+    const r = spawnSync(process.execPath, [path.join(dest, 'hooks', f)], { input: JSON.stringify({ cwd: '/tmp', prompt: '2번', tool_name: 'Edit' }), env: { ...process.env, ...ORCA }, encoding: 'utf8' });
+    assert.equal(r.status, 0, f);
+    assert.equal(r.stdout, '', f);
+    assert.equal(r.stderr, '', f);
+  }
+});
