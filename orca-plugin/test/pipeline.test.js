@@ -104,6 +104,7 @@ test('numberBadges가 꺼져 있어도 번호는 저장하고 broadcast는 하�
   await p.scan();
   assert.equal(loadMarks(root, home).length, 1);
   assert.equal(rec.broadcasts.length, 0);
+  assert.deepEqual(plays(rec)[0].marks, []); // 패널 줄 끝 번호도 감춘다(VS Code와 같음)
 });
 
 test('enabled가 꺼져 있으면 아무것도 보내지 않고 이벤트 파일은 지운다', async () => {
@@ -300,4 +301,23 @@ test('크기는 바이트로 잰다: 한글 7만 자(약 21만 바이트)면 lar
   assert.equal(b.large, true);
   assert.equal(b.after, null);
   assert.ok(Buffer.byteLength(JSON.stringify(b)) < 256 * 1024);
+});
+
+test('빈 전달 폴더로 먼저 scan해도(워커가 켜질 때) 그다음 이벤트를 재생한다', async () => {
+  const { home, root, rec, p } = setup();
+  await p.scan(); // 아무것도 없을 때
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec).length, 1);
+});
+
+test('바뀐 파일이 없는 이벤트 뒤에도 다음 이벤트를 재생한다', async () => {
+  const { home, root, rec, p } = setup();
+  const ts = Date.now() - 10;
+  const empty = { v: 1, agent: 'Claude Code', tool: 'Edit', cwd: root, file: path.join(root, 'gone.txt'), edits: [], snapshots: {}, preview_url: null, ts };
+  writeJsonAtomic(path.join(home, 'inbox', `${String(ts).padStart(13, '0')}-1-1.json`), empty);
+  await p.scan();
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec).length, 1);
 });

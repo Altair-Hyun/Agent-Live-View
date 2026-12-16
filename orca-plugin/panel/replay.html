@@ -1,5 +1,22 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="utf-8"><title>Agent Live View</title></head>
-<body><h1>Agent Live View</h1></body>
+<head>
+<meta charset="utf-8">
+<title>Agent Live View</title>
+<link rel="stylesheet" href="./replay.css">
+</head>
+<body>
+<div id="app">
+  <div id="banners"></div>
+  <div id="tabs" role="tablist" aria-label="이번 요청에서 고친 파일"></div>
+  <div id="view" tabindex="-1">
+    <div id="canvas"></div>
+    <div id="empty">대기 중 · 에이전트가 파일을 고치면 여기서 한 글자씩 다시 보여 줍니다</div>
+  </div>
+  <div id="foot"><i></i><span id="status">대기 중</span></div>
+</div>
+<script src="./player.js"></script>
+<script src="./highlight.js"></script>
+<script src="./replay.js"></script>
+</body>
 </html>
