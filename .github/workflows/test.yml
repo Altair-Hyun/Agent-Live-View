@@ -19,3 +19,7 @@ jobs:
           node-version: lts/*
       - name: Tests (replay · numbers · relay · edit hook · hook setup)
         run: node --test "agent-live-view/test/*.test.js"
+      - name: Orca plugin shared copies match agent-live-view
+        run: node orca-plugin/scripts/sync-shared.js --check
+      - name: Orca plugin tests
+        run: node --test "orca-plugin/test/*.test.js"
