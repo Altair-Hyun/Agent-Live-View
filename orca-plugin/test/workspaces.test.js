@@ -11,18 +11,21 @@ const rows = [
   { id: 'notes', name: 'notes', branch: null, real: '/w/notes' },
 ];
 
+// POSIX 경로 견본은 path.posix로 본다(Windows CI에서도 같은 뜻이 되게). Windows 경로는 아래에서 따로
+const X = path.posix;
+
 test('파일을 담는 워크스페이스 중 가장 긴 경로를 고른다(git 하위 폴더 워크스페이스)', () => {
-  assert.equal(pickWorkspace(rows, '/w/repo/web/src/App.jsx'), '/w/repo/web');
-  assert.equal(pickWorkspace(rows, '/w/repo/server/index.js'), '/w/repo');
+  assert.equal(pickWorkspace(rows, '/w/repo/web/src/App.jsx', X), '/w/repo/web');
+  assert.equal(pickWorkspace(rows, '/w/repo/server/index.js', X), '/w/repo');
 });
 
 test('git이 아닌 폴더 워크스페이스의 하위 파일도 그 워크스페이스', () => {
-  assert.equal(pickWorkspace(rows, '/w/notes/2026/a.md'), '/w/notes');
+  assert.equal(pickWorkspace(rows, '/w/notes/2026/a.md', X), '/w/notes');
 });
 
 test('경로 이름이 앞부분만 같은 폴더(/w/repo-old)는 고르지 않고, 어디에도 없으면 null', () => {
-  assert.equal(pickWorkspace(rows, '/w/repo-old/a.js'), null);
-  assert.equal(pickWorkspace(rows, '/tmp/x.js'), null);
+  assert.equal(pickWorkspace(rows, '/w/repo-old/a.js', X), null);
+  assert.equal(pickWorkspace(rows, '/tmp/x.js', X), null);
 });
 
 test('Windows 경로도 구분자 기준으로 고른다', () => {
