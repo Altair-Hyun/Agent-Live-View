@@ -1,0 +1,288 @@
+// 처리 흐름: 전달 폴더의 수정 이벤트 → 패널 재생 계획(replay.play)·번호·기록·브라우저 칸.
+// 화면은 그리지 않는다. 가짜 deps로 무엇을 보내고 부르는지만 본다.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { createPipeline } = require('../lib/pipeline');
+const { buildEvent } = require('../shared/edit-hook');
+const { loadMarks, marksFile, writeJsonAtomic } = require('../shared/lib/marks');
+const H = require('../shared/lib/history');
+
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const SETTINGS = {
+  enabled: true, typingReplay: true, typingSpeed: 45, highlightSeconds: 6, openBrowser: true, numberBadges: true,
+  numberReferences: true, agentsClaudeCode: true, agentsCodex: true, historyMaxRequests: 100, historyDays: 15,
+};
+
+function setup(over = {}) {
+  const home = tmp('alv-pipe-');
+  const root = fs.realpathSync(tmp('alv-proj-'));
+  execFileSync('git', ['init', '-q', root]); // 프로젝트 기준 폴더 = git 최상위(실제 프로젝트처럼)
+  const rec = { posts: [], broadcasts: [], ensured: [], browser: [], opened: 0 };
+  const settings = { ...SETTINGS, ...(over.settings || {}) };
+  let focused = over.focused === undefined ? 'ws1' : over.focused;
+  const deps = {
+    home,
+    settings: () => settings,
+    post: (event, payload) => rec.posts.push([event, payload]),
+    focused: () => focused,
+    workspaceFor: async (r) => (over.workspaceFor ? over.workspaceFor(r) : 'ws1'),
+    proxies: {
+      ensure: async (origin, r) => { rec.ensured.push([origin, r]); return { origin: 'http://127.0.0.1:60001', viewers: 0 }; },
+      broadcast: (r, ev) => rec.broadcasts.push([r, ev]),
+    },
+    browser: { ensure: async (a) => { rec.browser.push(a); return over.browserResult || { action: 'created', url: 'http://127.0.0.1:60001/' }; } },
+    openPanel: async () => { rec.opened++; },
+    log: () => {},
+    ...(over.deps || {}),
+  };
+  return { home, root, rec, settings, deps, p: createPipeline(deps), setFocused: (v) => { focused = v; } };
+}
+
+/** 파일을 쓰고(수정 후 내용), 그 수정의 이벤트를 전달 폴더에 넣는다 */
+async function drop(home, { file, after, old, neu, ts = Date.now(), agent, subagent, preview = null, tool = 'Edit' }) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, after);
+  const input = { tool_name: tool, cwd: path.dirname(file), session_id: 'sess-1', tool_input: { file_path: file, old_string: old, new_string: neu } };
+  const ev = await buildEvent(input, { AGENT_LIVE_VIEW_PREVIEW_URL: 'http://localhost:5173/' });
+  Object.assign(ev, { ts, preview_url: preview });
+  if (agent) ev.agent = agent;
+  if (subagent) ev.subagent = subagent;
+  writeJsonAtomic(path.join(home, 'inbox', `${String(ts).padStart(13, '0')}-1-${Math.floor(Math.random() * 1e6)}.json`), ev);
+  return ev;
+}
+const plays = (rec) => rec.posts.filter(([e]) => e === 'replay.play').map(([, p]) => p);
+
+test('Edit 하나 → replay.play 하나: ops를 이어 적용하면 after, steps의 text를 이으면 ins', async () => {
+  const { home, root, rec, p } = setup();
+  const file = path.join(root, 'notes.txt');
+  await drop(home, { file, after: 'a\nhi there\nc\n', old: 'hello', neu: 'hi there' });
+  await p.scan();
+  const [play] = plays(rec);
+  assert.equal(plays(rec).length, 1);
+  assert.equal(play.before, 'a\nhello\nc\n');
+  assert.equal(play.after, 'a\nhi there\nc\n');
+  let text = play.before;
+  for (const op of play.ops) {
+    assert.equal(op.steps.map((s) => s.text).join(''), op.ins);
+    assert.ok(op.steps.every((s) => s.delay > 0));
+    text = text.slice(0, op.at) + op.ins + text.slice(op.at + op.del.length);
+  }
+  assert.equal(text, play.after);
+  assert.equal(play.rel, 'notes.txt');
+  assert.equal(play.agent, 'Claude Code');
+  assert.equal(play.color, '#D97757');
+  assert.equal(play.typing, true);
+  assert.equal(play.large, false);
+  assert.equal(play.highlightSeconds, 6);
+  assert.equal(fs.readdirSync(path.join(home, 'inbox')).length, 0); // 읽은 이벤트는 지운다
+});
+
+test('번호를 1부터 매겨 Orca 홈에 저장하고, numberBadges면 broadcast에 marks와 flash를 보낸다', async () => {
+  const { home, root, rec, p } = setup();
+  const file = path.join(root, 'notes.txt');
+  await drop(home, { file, after: 'one\nTWO\nthree\nFOUR\n', old: 'two\nthree\nfour', neu: 'TWO\nthree\nFOUR' });
+  await p.scan();
+  const marks = loadMarks(root, home);
+  assert.deepEqual(marks.map((m) => m.n), [1, 2]);
+  assert.deepEqual(marks.map((m) => m.where), ['notes.txt:2', 'notes.txt:4']);
+  assert.ok(marks.every((m) => m.agent === 'Claude Code' && m.color === '#D97757'));
+  const [[r, ev]] = rec.broadcasts;
+  assert.equal(r, root);
+  assert.equal(ev.type, 'marks');
+  assert.deepEqual(ev.flash, [1, 2]);
+  assert.deepEqual(plays(rec)[0].marks, [{ n: 1, line: 2, color: '#D97757' }, { n: 2, line: 4, color: '#D97757' }]);
+});
+
+test('numberBadges가 꺼져 있어도 번호는 저장하고 broadcast는 하지 않는다', async () => {
+  const { home, root, rec, p } = setup({ settings: { numberBadges: false } });
+  await drop(home, { file: path.join(root, 'n.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(loadMarks(root, home).length, 1);
+  assert.equal(rec.broadcasts.length, 0);
+});
+
+test('enabled가 꺼져 있으면 아무것도 보내지 않고 이벤트 파일은 지운다', async () => {
+  const { home, root, rec, p } = setup({ settings: { enabled: false } });
+  await drop(home, { file: path.join(root, 'n.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(rec.posts.length, 0);
+  assert.equal(fs.readdirSync(path.join(home, 'inbox')).length, 0);
+});
+
+test('agentsCodex가 꺼져 있으면 Codex 이벤트를 버리고 Claude Code 이벤트는 재생한다', async () => {
+  const { home, root, rec, p } = setup({ settings: { agentsCodex: false } });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b', ts: 1_000_000 + Date.now(), agent: 'Codex' });
+  await drop(home, { file: path.join(root, 'c.txt'), after: 'd\n', old: 'c', neu: 'd', ts: 2_000_000 + Date.now() });
+  await p.scan();
+  assert.deepEqual(plays(rec).map((x) => x.rel), ['c.txt']);
+});
+
+test('1분 넘은 이벤트는 지우고 재생하지 않는다', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'n.txt'), after: 'b\n', old: 'a', neu: 'b', ts: Date.now() - 61_000 });
+  await p.scan();
+  assert.equal(plays(rec).length, 0);
+  assert.equal(fs.readdirSync(path.join(home, 'inbox')).length, 0);
+});
+
+test('하위 에이전트: label이 "Claude Code · reviewer"', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'n.txt'), after: 'b\n', old: 'a', neu: 'b', subagent: 'reviewer' });
+  await p.scan();
+  assert.equal(plays(rec)[0].label, 'Claude Code · reviewer');
+  assert.equal(loadMarks(root, home)[0].agent, 'Claude Code · reviewer');
+});
+
+test('연달아 온 두 이벤트는 ts 순서대로 재생되고 번호도 이어진다', async () => {
+  const { home, root, rec, p } = setup();
+  const now = Date.now();
+  await drop(home, { file: path.join(root, 'second.txt'), after: 'y\n', old: 'x', neu: 'y', ts: now - 1000 });
+  await drop(home, { file: path.join(root, 'first.txt'), after: 'q\n', old: 'p', neu: 'q', ts: now - 2000 });
+  await p.scan();
+  assert.deepEqual(plays(rec).map((x) => x.rel), ['first.txt', 'second.txt']);
+  assert.deepEqual(plays(rec).map((x) => x.marks.map((m) => m.n)), [[1], [2]]);
+});
+
+test('Orca 워크스페이스가 아니면 workspaceId null, 재생은 하고 브라우저·패널 열기는 없다', async () => {
+  const { home, root, rec, p } = setup({ workspaceFor: () => null });
+  await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: 'http://localhost:5173/' });
+  await p.scan();
+  assert.equal(plays(rec).length, 1);
+  assert.equal(plays(rec)[0].workspaceId, null);
+  assert.equal(rec.ensured.length, 0);
+  assert.equal(rec.browser.length, 0);
+  assert.equal(rec.opened, 0);
+});
+
+test('UI 파일인데 preview_url이 null이면 중계 서버도 브라우저도 부르지 않는다', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: null });
+  await p.scan();
+  assert.equal(plays(rec).length, 1);
+  assert.equal(rec.ensured.length, 0);
+  assert.equal(rec.browser.length, 0);
+});
+
+test('UI 파일과 개발 서버: 그 origin의 중계 서버를 띄우고 브라우저 칸을 연다', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: 'http://localhost:5173/app' });
+  await p.scan();
+  assert.deepEqual(rec.ensured, [['http://localhost:5173', root]]);
+  assert.deepEqual(rec.browser, [{ root, devUrl: 'http://localhost:5173/app', proxy: { origin: 'http://127.0.0.1:60001', viewers: 0 } }]);
+});
+
+test('Windows 경로의 rel은 "src/App.jsx"', async () => {
+  const { home, rec, p } = setup({ deps: { path: path.win32, projectRoot: () => 'C:\\proj' } });
+  const file = 'C:\\proj\\src\\App.jsx';
+  const ev = { v: 1, agent: 'Claude Code', subagent: null, session: { id: 's', transcript: null }, tool: 'Edit', cwd: 'C:\\proj', file,
+    edits: [{ old: 'a', new: 'b' }], original: null, patch: null, snapshots: { [file]: 'b\r\n' }, preview_url: null, ts: Date.now() };
+  writeJsonAtomic(path.join(home, 'inbox', `${String(ev.ts).padStart(13, '0')}-1-1.json`), ev);
+  await p.scan();
+  assert.equal(plays(rec)[0].rel, 'src/App.jsx');
+  assert.equal(plays(rec)[0].after, 'b\n'); // 줄바꿈은 \n으로 맞춘다
+});
+
+test('보고 있는 워크스페이스의 첫 수정에서만 패널을 꺼내고, 새 요청 뒤 다시 한 번', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  await drop(home, { file: path.join(root, 'c.txt'), after: 'd\n', old: 'c', neu: 'd' });
+  await p.scan();
+  assert.equal(rec.opened, 1);
+  fs.unlinkSync(marksFile(root, home)); // 질문 훅이 새 질문에서 번호를 비운 것
+  p.checkResets();
+  await drop(home, { file: path.join(root, 'e.txt'), after: 'f\n', old: 'e', neu: 'f' });
+  await p.scan();
+  assert.equal(rec.opened, 2);
+});
+
+test('다른 워크스페이스의 수정은 패널을 꺼내지 않는다', async () => {
+  const { home, root, rec, p } = setup({ workspaceFor: () => 'ws2' });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec)[0].workspaceId, 'ws2');
+  assert.equal(rec.opened, 0);
+});
+
+test('번호 파일이 사라지면 화면 뜨기·번호 지우기·replay.reset, 다음 재생은 newRequest: true', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec)[0].newRequest, false);
+  rec.broadcasts.length = 0;
+  fs.unlinkSync(marksFile(root, home));
+  p.checkResets();
+  assert.deepEqual(rec.broadcasts.map(([, ev]) => ev.type), ['capture', 'reset']);
+  assert.deepEqual(rec.posts.at(-1), ['replay.reset', { root }]);
+  p.checkResets(); // 두 번 알리지 않는다
+  assert.equal(rec.posts.filter(([e]) => e === 'replay.reset').length, 1);
+  await drop(home, { file: path.join(root, 'c.txt'), after: 'd\n', old: 'c', neu: 'd' });
+  await p.scan();
+  assert.equal(plays(rec).at(-1).newRequest, true);
+  assert.deepEqual(plays(rec).at(-1).marks.map((m) => m.n), [1]);
+});
+
+test('200000자가 넘는 파일은 large: true, before·ops는 null, after는 그대로', async () => {
+  const { home, root, rec, p } = setup();
+  const big = `${'x'.repeat(120_000)}\nNEW\n`;
+  await drop(home, { file: path.join(root, 'big.txt'), after: big, old: 'OLD', neu: 'NEW' });
+  await p.scan();
+  const [play] = plays(rec);
+  assert.equal(play.large, true);
+  assert.equal(play.before, null);
+  assert.equal(play.ops, null);
+  assert.equal(play.after, big);
+  assert.equal(loadMarks(root, home).length, 1); // 번호는 그래도 매긴다
+});
+
+test('typingReplay가 꺼져 있으면 typing: false', async () => {
+  const { home, root, rec, p } = setup({ settings: { typingReplay: false } });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec)[0].typing, false);
+});
+
+test('browser가 fallback을 주면 state에 fallbackUrl을 보낸다', async () => {
+  const { home, root, rec, p } = setup({ browserResult: { action: 'fallback', url: 'http://127.0.0.1:60001/app' } });
+  await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: 'http://localhost:5173/app' });
+  await p.scan();
+  assert.deepEqual(rec.posts.find(([e]) => e === 'state'), ['state', { fallbackUrl: 'http://127.0.0.1:60001/app' }]);
+  assert.equal(p.fallbackUrl(), 'http://127.0.0.1:60001/app');
+});
+
+test('current()는 지금 요청의 파일마다 마지막 결과만, 재생 없이(typing: false) 돌려준다', async () => {
+  const { home, root, p } = setup();
+  const file = path.join(root, 'a.txt');
+  await drop(home, { file, after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  await drop(home, { file, after: 'c\n', old: 'b', neu: 'c' });
+  await drop(home, { file: path.join(root, 'z.txt'), after: 'y\n', old: 'x', neu: 'y' });
+  await p.scan();
+  const cur = p.current();
+  assert.deepEqual(cur.map((x) => [x.rel, x.after, x.typing]).sort(), [['a.txt', 'c\n', false], ['z.txt', 'y\n', false]]);
+  assert.deepEqual(cur.find((x) => x.rel === 'a.txt').marks.map((m) => m.n), [1, 2]);
+  fs.unlinkSync(marksFile(root, home));
+  p.checkResets();
+  assert.deepEqual(p.current(), []);
+});
+
+test('기록: 수정이 요청 기록에 남고, 페이지가 보낸 "후" 화면이 그 요청에 붙는다', async () => {
+  const { home, root, p } = setup();
+  await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: 'http://localhost:5173/' });
+  await p.scan();
+  const [rec] = H.list(root, home);
+  assert.deepEqual(Object.keys(rec.files), ['src/App.jsx']);
+  assert.equal(rec.preview, 'http://localhost:5173');
+  p.onSnapshot('http://localhost:5173', { kind: 'after', html: '<p>after</p>', path: '/', scrollX: 0, scrollY: 0 });
+  const saved = H.find(rec.id, home);
+  assert.ok(saved.screens.after);
+  const screen = p.getScreen(`${rec.id}/after`);
+  assert.equal(screen.snap.html, '<p>after</p>');
+  assert.deepEqual(screen.marks.map((m) => m.n), [1]);
+  assert.equal(p.getScreen(`${rec.id}/before`), null);
+});

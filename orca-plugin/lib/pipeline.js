@@ -1,0 +1,234 @@
+// 처리 흐름: Orca 전달 폴더의 수정 이벤트 → 패널 재생 계획·번호·요청 기록·브라우저 칸.
+// VS Code 확장(extension.js)의 화면 밖 로직(normalizeEvent, scanInbox, pump, recordMarks, recordHistory,
+// onSnapshot, getScreen, checkResets, pruneHistory)을 옮겼다. 화면은 그리지 않고 패널에 보낼 메시지만 만든다:
+//   'replay.play'  수정 한 건의 재생 계획(패널이 혼자 한 글자씩 재생한다. 글자마다 보내지 않는다)
+//   'replay.reset' 새 요청이 시작됨(그 프로젝트의 번호가 비워짐)
+//   'state'        브라우저 칸을 못 열었을 때 패널이 띄울 중계 주소
+// 공유 lib에는 home을 늘 직접 넘긴다(환경 변수에 기대지 않는다).
+'use strict';
+const fs = require('fs');
+const nodePath = require('path');
+const { changesFromEvent, typingPlan } = require('../shared/lib/replay');
+const { describeOp, loadMarks, saveMarks, marksFile, projectRoot: sharedProjectRoot } = require('../shared/lib/marks');
+const history = require('../shared/lib/history');
+const { inboxDir } = require('./home');
+
+const STALE_MS = 60_000;
+const LARGE_CHARS = 200_000;
+const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
+const OTHER_COLOR = '#A855F7';
+/** 에이전트별 켜기/끄기 설정. 목록에 없는 에이전트는 늘 보여 준다 */
+const AGENT_SETTINGS = { 'Claude Code': 'agentsClaudeCode', Codex: 'agentsCodex' };
+
+const norm = (s) => (typeof s === 'string' ? s.replace(/\r\n/g, '\n') : s);
+
+function normalizeEvent(ev) {
+  const out = { ...ev };
+  out.snapshots = Object.fromEntries(Object.entries(ev.snapshots || {}).map(([k, v]) => [k, norm(v)]));
+  if (Array.isArray(ev.edits)) out.edits = ev.edits.map((e) => ({ old: norm(e.old), new: norm(e.new) }));
+  out.original = norm(ev.original);
+  out.patch = norm(ev.patch);
+  return out;
+}
+
+/**
+ * @param {{
+ *   home: string, settings: () => object, post: (event: string, payload: object) => void,
+ *   focused: () => string|null, workspaceFor: (root: string) => Promise<string|null>,
+ *   proxies: { ensure(origin: string, root: string): Promise<{origin: string, viewers: number}>, broadcast(root: string, ev: object): void },
+ *   browser: { ensure(a: object): Promise<{action: string, url: string|null}> },
+ *   openPanel: () => Promise<void>, log?: (s: string) => void, now?: () => number,
+ *   path?: typeof nodePath, projectRoot?: (dir: string) => string,
+ * }} deps
+ */
+function createPipeline(deps) {
+  const P = deps.path || nodePath;
+  const projectRoot = deps.projectRoot || sharedProjectRoot;
+  const now = deps.now || Date.now;
+  const log = deps.log || (() => {});
+  const { home } = deps;
+  const inbox = inboxDir(home);
+  const recorder = new history.Recorder({ home });
+
+  const lastShown = new Map();   // 파일 → 마지막으로 보여 준 내용(Write에 원본이 없을 때의 시작점)
+  const knownRoots = new Set();  // 번호가 있는 프로젝트(번호 파일이 사라지면 새 요청)
+  const staleRoots = new Set();  // 새 요청이 시작된 프로젝트: 다음 첫 재생이 newRequest
+  const panelShown = new Set();  // 이번 요청에서 패널을 이미 꺼낸 프로젝트
+  const current = new Map();     // `${root}\0${file}` → 이번 요청의 그 파일 마지막 재생
+  const rootByOrigin = new Map(); // 개발 서버 origin → 프로젝트(화면을 기록에 붙일 때)
+  const nextBefore = new Map();  // 프로젝트 → 다음 요청의 "전" 화면 후보
+  const queue = [];
+  let pumping = null;
+  let seq = 0;
+  let fallback = null;
+
+  const agentOn = (agent) => { const k = AGENT_SETTINGS[agent]; return !k || deps.settings()[k] !== false; };
+  const relOf = (root, file) => (P.relative(root, file) || P.basename(file)).split(P.sep).join('/');
+  const limits = () => { const s = deps.settings(); return { maxRequests: s.historyMaxRequests, days: s.historyDays, home }; };
+
+  /** 전달 폴더를 읽어 줄에 세우고, 줄이 빌 때까지 처리한다 */
+  async function scan() {
+    let names = [];
+    try { names = fs.readdirSync(inbox); } catch { /* 아직 없음 */ }
+    const t = now();
+    for (const name of names.sort()) {
+      const full = nodePath.join(inbox, name);
+      const old = () => { try { return t - fs.statSync(full).mtimeMs > STALE_MS; } catch { return false; } };
+      if (name.startsWith('.') || !name.endsWith('.json')) { if (old()) { try { fs.unlinkSync(full); } catch { /* */ } } continue; }
+      let ev;
+      try { ev = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { if (old()) { try { fs.unlinkSync(full); } catch { /* */ } } continue; }
+      try { fs.unlinkSync(full); } catch { continue; } // 가져가기(이미 다른 쪽이 가져갔으면 건너뜀)
+      if (t - (ev.ts || 0) > STALE_MS) continue;
+      if (!deps.settings().enabled) continue;
+      const n = normalizeEvent(ev);
+      if (!agentOn(n.agent)) continue;
+      queue.push(n);
+    }
+    return pump();
+  }
+
+  function pump() {
+    if (pumping) return pumping;
+    pumping = (async () => {
+      try {
+        while (queue.length) {
+          const ev = queue.shift();
+          let changes = [];
+          try { changes = changesFromEvent(ev, { previous: (f) => lastShown.get(f) }); } catch (e) { log(`변경 읽기 오류: ${e.message}`); }
+          for (const c of changes) {
+            try { await playChange(ev, c); } catch (e) { log(`처리 오류: ${e && e.stack}`); }
+          }
+        }
+      } finally { pumping = null; }
+    })();
+    return pumping;
+  }
+
+  async function playChange(ev, change) {
+    const s = deps.settings();
+    const agent = ev.agent || 'Agent';
+    const label = ev.subagent ? `${agent} · ${ev.subagent}` : agent;
+    const color = AGENT_COLORS[agent] || OTHER_COLOR;
+    const root = projectRoot(P.dirname(change.file));
+    const rel = relOf(root, change.file);
+    const workspaceId = await deps.workspaceFor(root);
+    const { ops } = change;
+
+    let preview = null;
+    try { preview = ev.preview_url ? new URL(ev.preview_url).origin : null; } catch { /* 주소 아님 */ }
+    // 브라우저 칸을 먼저: 번호가 그 화면으로 가게(VS Code와 같은 순서). Orca 워크스페이스가 아니면 열 곳이 없다
+    if (preview && workspaceId !== null && s.openBrowser) await openWeb(root, ev.preview_url, preview);
+    const { fresh, all } = recordMarks(root, change, ops, label, color, rel);
+    if (ops.length) recordHistory(ev, change, root, fresh, preview);
+    lastShown.set(change.file, change.after);
+
+    const large = change.before.length + change.after.length > LARGE_CHARS;
+    const budget = Math.min(3500, Math.max(400, 6000 / Math.max(1, ops.length)));
+    const play = {
+      id: `${ev.ts || now()}-${++seq}`, root, workspaceId, file: change.file, rel, agent, label, color,
+      newRequest: staleRoots.delete(root), typing: s.typingReplay !== false, highlightSeconds: Number(s.highlightSeconds) || 0,
+      before: large ? null : change.before, after: change.after,
+      ops: large ? null : ops.map((op) => ({ at: op.at, del: op.del, ins: op.ins, steps: typingPlan(op.ins, { cps: s.typingSpeed, maxMs: budget }) })),
+      marks: all.filter((m) => m.file === change.file).map((m) => ({ n: m.n, line: m.line, color: m.color })),
+      large,
+    };
+    current.set(`${root}\0${change.file}`, play);
+    // 보고 있는 워크스페이스의 이번 요청 첫 수정이면 패널을 앞으로(재생을 놓치지 않게). 보내기 전에 열어 둔다
+    if (workspaceId !== null && workspaceId === deps.focused() && !panelShown.has(root)) {
+      panelShown.add(root);
+      try { await deps.openPanel(); } catch (e) { log(`패널 열기 오류: ${e.message}`); }
+    }
+    deps.post('replay.play', play);
+  }
+
+  async function openWeb(root, devUrl, origin) {
+    try {
+      const proxy = await deps.proxies.ensure(origin, root);
+      rootByOrigin.set(origin, root);
+      const r = await deps.browser.ensure({ root, devUrl, proxy });
+      if (r.action === 'fallback') { fallback = r.url; deps.post('state', { fallbackUrl: r.url }); }
+    } catch (e) { log(`브라우저 칸 오류: ${e.message}`); }
+  }
+
+  /** 이번 수정의 작업마다 번호를 매겨 저장하고 브라우저로 보낸다(번호 네모를 꺼도 번호는 기록한다) */
+  function recordMarks(root, change, ops, label, color, rel) {
+    const marks = loadMarks(root, home);
+    if (!ops.length) return { fresh: [], all: marks };
+    const fresh = ops.map((op, i) => {
+      const d = describeOp(change.file, change.after, op);
+      return { n: marks.length + i + 1, agent: label, color, file: change.file, where: `${rel}:${d.line}`, ...d };
+    });
+    const all = marks.concat(fresh);
+    saveMarks(root, all, home);
+    knownRoots.add(root);
+    if (deps.settings().numberBadges) deps.proxies.broadcast(root, { type: 'marks', marks: all, flash: fresh.map((m) => m.n) });
+    return { fresh, all };
+  }
+
+  function recordHistory(ev, change, root, fresh, preview) {
+    try {
+      const rec = recorder.record({ root, agent: ev.agent || 'Agent', session: ev.session, file: change.file, before: change.before, after: change.after, marks: fresh, ts: ev.ts || now(), preview });
+      if (!rec.screens.before && nextBefore.has(root)) { recorder.setScreen(rec, 'before', nextBefore.get(root)); nextBefore.delete(root); }
+    } catch (e) { log(`기록 오류: ${e.message}`); }
+  }
+
+  /** 페이지가 떠 보낸 화면: "전"은 다음 요청 몫으로 두고, "후"는 지금 요청에 붙인다 */
+  function onSnapshot(origin, snap) {
+    const root = rootByOrigin.get(origin);
+    if (!root || !snap || typeof snap.html !== 'string') return;
+    try {
+      const { kind, ...data } = snap;
+      const id = history.putBlob(history.projectDir(root, home), JSON.stringify(data));
+      if (kind === 'before') { nextBefore.set(root, id); return; }
+      const rec = recorder.latest(root);
+      if (!rec) return;
+      if (rec.screens.after !== id) recorder.setScreen(rec, 'after', id);
+      nextBefore.set(root, id); // 새 질문 때 화면을 못 뜨면 이 "후"가 다음 요청의 "전"
+    } catch (e) { log(`화면 저장 오류: ${e.message}`); }
+  }
+
+  /** 중계 주소 screen/<요청 ID>/<before|after> → 저장한 화면과, "후"면 그 요청의 번호 */
+  function getScreen(key) {
+    const [id, kind] = String(key).split('/');
+    const rec = history.find(id, home);
+    const blob = rec && rec.screens && rec.screens[kind];
+    if (!blob) return null;
+    const text = history.readBlob(history.projectDir(rec.root, home), blob);
+    if (!text) return null;
+    const marks = kind === 'after' ? Object.values(rec.files).flatMap((f) => f.marks) : [];
+    return { snap: JSON.parse(text), marks };
+  }
+
+  /** 보관 기준(개수·기간)을 넘은 기록을 지운다. root가 없으면 모든 프로젝트 */
+  function pruneHistory(root) {
+    try { return root ? history.prune(root, limits()) : history.pruneAll(limits()); } catch (e) { log(`기록 정리 오류: ${e.message}`); return 0; }
+  }
+
+  /** 질문 훅이 번호를 비웠으면(새 요청) 화면의 번호도 비우고 새 요청으로 표시한다 */
+  function checkResets() {
+    for (const root of [...knownRoots]) {
+      if (fs.existsSync(marksFile(root, home))) continue;
+      knownRoots.delete(root);
+      staleRoots.add(root);
+      panelShown.delete(root);
+      for (const k of [...current.keys()]) if (k.startsWith(`${root}\0`)) current.delete(k);
+      recorder.close(root);
+      pruneHistory(root);
+      deps.proxies.broadcast(root, { type: 'capture', kind: 'before' }); // 아직 고치기 전 = 다음 요청의 "전" 화면
+      deps.proxies.broadcast(root, { type: 'reset' });
+      deps.post('replay.reset', { root });
+    }
+  }
+
+  /** 다시 열린 패널이 탭을 되살릴 수 있게: 이번 요청의 파일마다 마지막 결과(재생 없이) */
+  const currentPlays = () => [...current.values()].map((p) => ({ ...p, typing: false, before: null, ops: null }));
+
+  return {
+    scan, checkResets, onSnapshot, getScreen, pruneHistory,
+    current: currentPlays,
+    fallbackUrl: () => fallback,
+    knownRoots: () => [...knownRoots],
+  };
+}
+
+module.exports = { createPipeline, normalizeEvent, STALE_MS, LARGE_CHARS, AGENT_COLORS };
