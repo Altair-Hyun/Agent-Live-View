@@ -50,6 +50,9 @@ function normalizeEvent(ev) {
 function createPipeline(deps) {
   const P = deps.path || nodePath;
   const projectRoot = deps.projectRoot || sharedProjectRoot;
+  // 파일 경로를 실제 경로로: 링크(macOS /var → /private/var)나 Windows 8.3 짧은 이름(RUNNER~1)으로 와도
+  // git이 돌려주는 프로젝트 경로와 같은 모양이 되게. 없는 파일이면 그대로
+  const realpath = deps.realpath || ((p) => { try { return fs.realpathSync.native(p); } catch { return p; } });
   const now = deps.now || Date.now;
   const log = deps.log || (() => {});
   const { home } = deps;
@@ -115,8 +118,9 @@ function createPipeline(deps) {
     return pumping;
   }
 
-  async function playChange(ev, change) {
+  async function playChange(ev, raw) {
     const s = deps.settings();
+    const change = { ...raw, file: realpath(raw.file) };
     const agent = ev.agent || 'Agent';
     const label = ev.subagent ? `${agent} · ${ev.subagent}` : agent;
     const color = AGENT_COLORS[agent] || OTHER_COLOR;
@@ -134,7 +138,7 @@ function createPipeline(deps) {
     if (preview && workspaceId !== null && s.openBrowser) await openWeb(root, workspaceId, ev.preview_url, preview);
     const { fresh, all } = recordMarks(root, change, ops, label, color, rel);
     if (ops.length) recordHistory(ev, change, root, fresh, preview);
-    lastShown.set(change.file, change.after);
+    lastShown.set(raw.file, change.after); // 다음 이벤트의 changesFromEvent는 이벤트에 적힌 경로로 찾는다
 
     const budget = Math.min(3500, Math.max(400, 6000 / Math.max(1, ops.length)));
     const play = {

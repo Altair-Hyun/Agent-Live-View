@@ -20,7 +20,7 @@ const SETTINGS = {
 
 function setup(over = {}) {
   const home = tmp('alv-pipe-');
-  const root = fs.realpathSync(tmp('alv-proj-'));
+  const root = fs.realpathSync.native(tmp('alv-proj-')); // git이 돌려주는 모양(Windows 긴 이름, macOS /private/var)
   execFileSync('git', ['init', '-q', root]); // 프로젝트 기준 폴더 = git 최상위(실제 프로젝트처럼)
   const rec = { posts: [], broadcasts: [], ensured: [], browser: [], opened: 0 };
   const settings = { ...SETTINGS, ...(over.settings || {}) };
@@ -370,7 +370,7 @@ test('git 하위 폴더를 워크스페이스로 열었으면 브라우저 칸�
 
 test('세션 폴더 밖 프로젝트의 번호도, 그 세션의 새 질문에서 함께 새 요청이 된다', async () => {
   const { home, root, rec, p } = setup();
-  const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-other-')));
+  const other = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-other-')));
   execFileSync('git', ['init', '-q', other]);
   await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
   await drop(home, { file: path.join(other, 'x.txt'), after: 'y\n', old: 'x', neu: 'y', ts: Date.now() + 1 });
@@ -384,4 +384,15 @@ test('세션 폴더 밖 프로젝트의 번호도, 그 세션의 새 질문에�
   await p.scan();
   assert.equal(plays(rec).at(-1).newRequest, true);
   assert.deepEqual(plays(rec).at(-1).marks.map((m) => m.n), [1]);
+});
+
+test('파일 경로가 링크(심볼릭 링크·Windows 8.3 짧은 이름)로 와도 실제 경로로 맞춰 rel·번호가 프로젝트 기준과 맞는다', async () => {
+  const { home, root, rec, p } = setup();
+  const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-link-')), 'proj');
+  fs.symlinkSync(root, link, 'junction'); // Windows는 관리자 권한 없이 되는 junction, 다른 OS는 심볼릭 링크
+  await drop(home, { file: path.join(link, 'notes.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec)[0].rel, 'notes.txt');
+  assert.equal(plays(rec)[0].root, root);
+  assert.equal(loadMarks(root, home).length, 1);
 });
