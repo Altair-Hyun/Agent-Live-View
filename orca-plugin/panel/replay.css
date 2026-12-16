@@ -51,7 +51,10 @@ html.light .k { color: #7c3aed; } html.light .s { color: #15803d; } html.light .
 .caret { position: relative; display: inline-block; width: 0; height: 1.3em; vertical-align: text-bottom; }
 .caret::before { content: ''; position: absolute; left: -1px; top: 0; width: 2px; height: 100%; background: var(--caret, #d97757); }
 .caret .tag { position: absolute; left: -1px; bottom: 100%; z-index: 2; background: var(--caret, #d97757); color: #fff; font: 600 10px/1.5 var(--alv-sans); padding: 0 6px; border-radius: 4px 4px 4px 0; white-space: nowrap; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); pointer-events: none; }
-.badge { flex: none; margin-left: 12px; color: #fff; font: 600 10px/1.6 var(--alv-sans); padding: 0 6px; border-radius: 9px; }
+.badge { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  margin-left: 12px; min-width: calc(var(--alv-line) - 2px); height: calc(var(--alv-line) - 2px); padding: 0 6px;
+  border-radius: 999px; border: 1.5px solid rgba(255, 255, 255, .9); box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  color: #fff; font: 700 calc(var(--alv-font-size) - 0.5px) / 1 var(--alv-sans); font-variant-numeric: tabular-nums; }
 
 /* 아래 상태 줄 */
 #foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-top: 1px solid var(--alv-border); color: var(--alv-muted); font-size: 11px; white-space: nowrap; overflow: hidden; }
