@@ -14,7 +14,7 @@ const { changesFromEvent, diffOps, insertedRanges, typingPlan } = require('./lib
 const { describeOp, loadMarks, saveMarks, marksFile, projectRoot, savePrefs, markAlive } = require('./lib/marks');
 const history = require('./lib/history');
 const { createHistoryView } = require('./history-view');
-const { createProxy } = require('./lib/proxy');
+const { createProxy, relayUrl } = require('./lib/proxy');
 const hookSetup = require('./lib/hooks-setup');
 
 const SCHEME = 'agent-live-view';
@@ -327,8 +327,7 @@ async function ensureBrowser(devUrl, agentUri, root) {
   // 이미 떠 있는 화면이 있으면 브라우저를 건드리지 않는다: 화면은 개발 서버의 자동 반영(HMR)으로,
   // 번호는 그 화면의 연결로 간다. 다시 열면 VS Code가 탭을 새로 만들거나 페이지를 새로 불러온다.
   if (proxy.viewers > 0) { log.appendLine(`브라우저 그대로 사용: ${proxy.origin}`); return; }
-  const u = new URL(d.pathname + d.search, proxy.origin);
-  const url = u.href;
+  const url = relayUrl(devUrl, proxy.origin);
 
   // 여기까지 왔으면 연결된 화면이 없다(처음이거나 사용자가 닫음). 아직 못 읽은 탭이 남아 있을 수 있어
   // "같은 중계 주소의 브라우저가 있으면 그걸 쓰라"(reuseUrlFilter)로 열고,
@@ -339,14 +338,14 @@ async function ensureBrowser(devUrl, agentUri, root) {
     // 새로 열릴 때 에이전트 칸에 생기도록 그 칸을 잠깐 활성화한다(초점은 끝에 되돌림).
     if (g) await vscode.window.showTextDocument(agentUri, { viewColumn: g.viewColumn, preserveFocus: false, preview: true });
     const opened = waitForNewTab(3000);
-    await vscode.commands.executeCommand('workbench.action.browser.open', { url, reuseUrlFilter: u.origin });
+    await vscode.commands.executeCommand('workbench.action.browser.open', { url, reuseUrlFilter: proxy.origin });
     // 새 탭 알림은 명령이 끝난 직후 도착한다. 잠깐만 기다리고, 안 오면 기존 탭을 다시 쓴 것.
     const fresh = await Promise.race([opened, sleep(400).then(() => null)]);
     if (fresh) {
       await vscode.commands.executeCommand('workbench.action.moveEditorToBelowGroup');
-      log.appendLine(`브라우저 열림: ${u.origin}`);
+      log.appendLine(`브라우저 열림: ${proxy.origin}`);
     } else {
-      log.appendLine(`브라우저 그대로 사용: ${u.origin}`);
+      log.appendLine(`브라우저 그대로 사용: ${proxy.origin}`);
     }
   } catch (e) {
     log.appendLine(`브라우저 열기 실패: ${e && e.message}`);

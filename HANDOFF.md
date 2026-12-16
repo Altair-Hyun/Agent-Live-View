@@ -12,7 +12,7 @@
 - **보안 (해결, 2026-12-16):** 공유 중계 서버(`agent-live-view/lib/proxy.js`)가 이제 자기 주소(`127.0.0.1`·`localhost:<포트>`)로 온 요청만 받는다. 다른 `Host`(DNS 리바인딩)나 다른 사이트의 `Origin`은 403이다. VS Code와 Orca 모두 적용됐다.
   - 그래서 다른 사이트가 화면 저장(`snapshot`)으로 HTML을 심는 길도 막혔다.
   - 전·후 화면을 Orca에서 다시 켤 때는 남은 대비를 더한다: 중계 서버마다 비밀 값, 저장 화면 CSP.
-- **보안 (VS Code 확장):** `extension.js` `ensureBrowser`의 `new URL(d.pathname + d.search, proxy.origin)`은 경로가 `//`로 시작하면 다른 호스트로 간다. Orca 쪽(`orca-plugin/lib/browser.js`)은 고쳤다.
+- **보안 (해결, 2026-12-16):** 개발 서버 경로가 `//`로 시작하면 브라우저가 다른 호스트를 열던 문제. VS Code는 `lib/proxy.js`의 `relayUrl`로, Orca는 `orca-plugin/lib/browser.js`에서 경로·쿼리만 중계 주소에 바꿔 끼운다.
 - **기록 화면 (Orca 다음 버전):** 목록·다시 보기·전·후 화면·대화 이어 가기(`agent.resume`). 전·후 화면은 위 보안 문제를 고친 뒤에 켠다.
 - **배포:** 지금은 폴더 설치만 된다. Git·카탈로그로 내려면 정할 것이 있다.
   - 태그 이름: `v*` 태그는 VS Code 릴리스가 쓰고 있다.

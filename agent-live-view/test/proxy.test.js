@@ -215,3 +215,15 @@ test('proxy: 다른 Host나 Origin의 WebSocket 연결은 거절하고 개발 �
     assert.match(await rawUpgrade(port, [`Host: 127.0.0.1:${port}`, `Origin: ${p.origin}`]), /101 Switching Protocols/);
   } finally { p.close(); target.close(); }
 });
+
+test('relayUrl puts the dev page path and query on the relay address', () => {
+  const { relayUrl } = require('../lib/proxy');
+  assert.equal(relayUrl('http://localhost:3000/a/b?c=1', 'http://127.0.0.1:5555'), 'http://127.0.0.1:5555/a/b?c=1');
+});
+
+test('relayUrl keeps a path that starts with // on the relay address', () => {
+  const { relayUrl } = require('../lib/proxy');
+  const url = relayUrl('http://localhost:3000//evil.example/x?y=1', 'http://127.0.0.1:5555');
+  assert.equal(new URL(url).origin, 'http://127.0.0.1:5555');
+  assert.equal(url, 'http://127.0.0.1:5555//evil.example/x?y=1');
+});
