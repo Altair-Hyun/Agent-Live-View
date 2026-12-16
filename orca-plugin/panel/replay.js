@@ -1,0 +1,343 @@
+// Agent Live View 재생 패널: 워커가 보낸 재생 계획(replay.play)을 받아, 에이전트가 고친 내용을 한 글자씩 다시 친다.
+//  - 이름 붙은 커서(에이전트 색), 지울 글자는 잠깐 빨갛게, 끝나면 바뀐 줄을 초록으로 강조하고 줄 끝에 번호
+//  - 한 요청에서 고친 파일마다 탭, 지금 보는 워크스페이스의 수정만 재생(나머지는 결과만)
+//  - 파일 내용은 사용자의 코드이므로 늘 이스케이프해서 그린다. 보이는 줄만 그린다(큰 파일도 부드럽게)
+(function () {
+  'use strict';
+  const P = window.AlvPlayer;
+  const HL = window.AlvHighlight;
+  const orca = window.orca;
+  const $ = (id) => document.getElementById(id);
+  const view = $('view'), canvas = $('canvas'), tabsEl = $('tabs'), bannersEl = $('banners'), foot = $('foot'), statusEl = $('status');
+
+  const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+  const FADE_STEPS = [0.30, 0.24, 0.18, 0.13, 0.08, 0.04];
+  const FADE_MS = 1500;
+  const PING_MS = 5000;
+  const HEX = /^#[0-9a-fA-F]{3,8}$/;
+  const safeColor = (c) => (HEX.test(c || '') ? c : '#A855F7');
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+  const basename = (f) => String(f || '').split(/[\\/]/).pop();
+  function hexA(hex, a) {
+    let h = hex.slice(1);
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    const n = parseInt(h.slice(0, 6), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  }
+
+  const tabs = new Map(); // `${root}\0${file}` → 탭
+  let activeKey = null;
+  let focused = null;     // 지금 보는 워크스페이스(경로)
+  let hooksState = null;  // [{ agent, state }]
+  let fallbackUrl = null;
+  let note = null;        // 잠깐 보여 줄 안내
+  let noteTimer = null;
+  const queue = [];
+  let pumping = false;
+  let dirty = true;
+  let lineHeight = 19;
+
+  const keyOf = (p) => `${p.root}\u0000${p.file}`;
+  const shown = (t) => t.workspaceId == null || t.workspaceId === focused;
+
+  function upsertTab(p) {
+    const key = keyOf(p);
+    let t = tabs.get(key);
+    if (!t) { t = { key, root: p.root, file: p.file, text: '', caret: null, sel: null, hl: null }; tabs.set(key, t); }
+    Object.assign(t, {
+      rel: p.rel || basename(p.file), label: p.label || p.agent || 'Agent', color: safeColor(p.color),
+      workspaceId: p.workspaceId == null ? null : p.workspaceId, marks: Array.isArray(p.marks) ? p.marks : [],
+      lang: HL.langOf(p.file), tooBig: p.after == null,
+    });
+    return t;
+  }
+
+  // ── 탭 ──
+  function renderTabs() {
+    const list = [...tabs.values()].filter(shown);
+    if (activeKey && !list.some((t) => t.key === activeKey)) activeKey = null;
+    if (!activeKey && list.length) activeKey = list[list.length - 1].key;
+    tabsEl.textContent = '';
+    for (const t of list) {
+      const b = document.createElement('button');
+      b.className = 'tab';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(t.key === activeKey));
+      b.style.setProperty('--tab-color', t.color);
+      b.title = t.rel;
+      b.appendChild(document.createElement('i'));
+      b.appendChild(document.createTextNode(`${basename(t.rel)} · ${t.label}`));
+      b.addEventListener('click', () => { activeKey = t.key; renderTabs(); dirty = true; });
+      tabsEl.appendChild(b);
+    }
+    view.classList.toggle('is-empty', !list.length);
+    dirty = true;
+  }
+
+  // ── 코드 ──
+  /** 글 안의 위치 → { line, col } (0부터) */
+  function lc(text, offset) {
+    let line = 0, last = -1;
+    for (let i = text.indexOf('\n'); i !== -1 && i < offset; i = text.indexOf('\n', i + 1)) { line++; last = i; }
+    return { line, col: offset - last - 1 };
+  }
+
+  /** 한 줄 → 색칠한 HTML. 커서 자리에 커서·이름표, 선택 구간은 빨간 배경 */
+  function lineHtml(line, lang, caretCol, selFrom, selTo, tag, color) {
+    const caretHtml = `<span class="caret" style="--caret:${color}"><span class="tag">${esc(tag)}</span></span>`;
+    const cuts = [caretCol, selFrom, selTo].filter((c) => c != null);
+    let pos = 0, out = '';
+    for (const tk of HL.tokenize(line, lang)) {
+      let s = 0;
+      while (s < tk.text.length) {
+        let end = tk.text.length;
+        for (const c of cuts) if (c > pos && c < pos + (end - s)) end = s + (c - pos);
+        const piece = tk.text.slice(s, end);
+        if (caretCol === pos) out += caretHtml;
+        let h = esc(piece);
+        if (tk.cls) h = `<span class="${tk.cls}">${h}</span>`;
+        if (selFrom != null && selTo > selFrom && pos >= selFrom && pos + piece.length <= selTo) h = `<span class="sel">${h}</span>`;
+        out += h;
+        pos += piece.length;
+        s = end;
+      }
+    }
+    if (caretCol != null && caretCol === pos) out += caretHtml; // 줄 끝(또는 빈 줄)의 커서
+    return out;
+  }
+
+  /** 끝난 뒤 강조의 지금 진하기(0이면 없음): 설정 초 동안 보이고 마지막 1.5초에 여섯 단계로 옅어진다 */
+  function hlAlpha(t, now) {
+    if (!t.hl) return 0;
+    const age = now - t.hl.t0;
+    const hold = Math.max(0, t.hl.ms - FADE_MS);
+    if (age < hold) return FADE_STEPS[0];
+    const i = Math.floor((age - hold) / (FADE_MS / FADE_STEPS.length));
+    return i < FADE_STEPS.length ? FADE_STEPS[i] : 0;
+  }
+
+  function renderCode(now) {
+    const t = activeKey && tabs.get(activeKey);
+    if (!t) { canvas.innerHTML = ''; canvas.style.height = '0px'; return; }
+    if (t.tooBig) {
+      canvas.style.height = 'auto';
+      canvas.innerHTML = `<div class="big">파일이 커서 내용을 보여 주지 않습니다 · ${esc(t.rel)}</div>`;
+      return;
+    }
+    const text = t.text || '';
+    const lines = text.split('\n');
+    canvas.style.height = `${lines.length * lineHeight + 8}px`;
+    const top = view.scrollTop, h = view.clientHeight || 400;
+    const first = Math.max(0, Math.floor(top / lineHeight) - 10);
+    const last = Math.min(lines.length - 1, Math.ceil((top + h) / lineHeight) + 10);
+    const caret = t.caret == null ? null : lc(text, t.caret);
+    const s0 = t.sel ? lc(text, t.sel[0]) : null, s1 = t.sel ? lc(text, t.sel[1]) : null;
+    const badges = new Map();
+    for (const m of t.marks) {
+      const l = (Number(m.line) || 1) - 1;
+      if (!badges.has(l)) badges.set(l, []);
+      badges.get(l).push(m);
+    }
+    const alpha = hlAlpha(t, now);
+    let html = '';
+    for (let i = first; i <= last; i++) {
+      const line = lines[i];
+      const caretCol = caret && caret.line === i ? caret.col : null;
+      let selFrom = null, selTo = null;
+      if (s0 && i >= s0.line && i <= s1.line) { selFrom = i === s0.line ? s0.col : 0; selTo = i === s1.line ? s1.col : line.length; }
+      const lit = alpha > 0 && t.hl.lines.has(i);
+      const bg = lit
+        ? `background:rgba(46,204,113,${alpha});box-shadow:inset 3px 0 0 rgba(46,204,113,${Math.min(0.9, alpha * 3).toFixed(2)})`
+        : (caretCol != null ? `background:${hexA(t.color, 0.07)}` : '');
+      const b = (badges.get(i) || []).map((m) => `<span class="badge" style="background:${safeColor(m.color)}">${m.n >= 1 && m.n <= 20 ? CIRCLED[m.n - 1] : esc(m.n)}</span>`).join('');
+      html += `<div class="ln" style="top:${i * lineHeight}px;${bg}"><span class="no">${i + 1}</span><span class="tx">${lineHtml(line, t.lang, caretCol, selFrom, selTo, t.label, t.color)}</span>${b}</div>`;
+    }
+    canvas.innerHTML = html;
+  }
+
+  /** 커서가 화면 밖이면 가운데로(이미 보이면 움직이지 않는다) */
+  function follow(t) {
+    if (t.caret == null) return;
+    scrollToLine(lc(t.text, t.caret).line, true);
+  }
+  function scrollToLine(line, onlyIfOutside) {
+    const y = line * lineHeight, top = view.scrollTop, h = view.clientHeight || 400;
+    if (onlyIfOutside && y >= top + lineHeight && y <= top + h - 2 * lineHeight) return;
+    view.scrollTop = Math.max(0, y - h / 2);
+  }
+
+  function frame() {
+    const now = performance.now();
+    const t = activeKey && tabs.get(activeKey);
+    const fading = !!(t && t.hl && now - t.hl.t0 < t.hl.ms);
+    if (t && t.hl && !fading) { t.hl = null; dirty = true; }
+    if (dirty || fading) { renderCode(now); dirty = false; }
+    requestAnimationFrame(frame);
+  }
+
+  // ── 재생 ──
+  function setBusy(text, color) {
+    foot.classList.add('busy');
+    foot.style.setProperty('--caret', color);
+    statusEl.textContent = text;
+  }
+  function setIdle() {
+    foot.classList.remove('busy');
+    statusEl.textContent = '대기 중';
+  }
+
+  async function play(p) {
+    const prev = tabs.get(keyOf(p));
+    const prevMarks = prev ? prev.marks : [];
+    const t = upsertTab(p);
+    if (p.newRequest) for (const [k, x] of tabs) if (x.root === p.root && k !== t.key) tabs.delete(k); // 지난 요청의 탭 정리
+    if (!P.shouldAnimate(p, focused) || t.tooBig) {
+      t.text = p.after == null ? '' : p.after;
+      t.caret = null; t.sel = null;
+      renderTabs();
+      return;
+    }
+    activeKey = t.key;
+    renderTabs();
+    const frames = P.timeline(p, { speed: P.speedFor(queue.length) });
+    setBusy(`${t.label} 입력 중… ${basename(t.rel)}`, t.color);
+    t.hl = null;
+    const finalMarks = t.marks;
+    t.marks = p.newRequest ? [] : prevMarks; // 이번 번호는 재생이 끝난 뒤 붙인다(VS Code와 같음)
+    for (const f of frames) {
+      t.text = f.text; t.caret = f.caret; t.sel = f.sel;
+      if (activeKey === t.key) follow(t);
+      dirty = true;
+      if (f.delay) await sleep(f.delay);
+    }
+    t.caret = null; t.sel = null;
+    t.marks = finalMarks;
+    const lines = p.ops && p.highlightSeconds > 0 ? P.changedLines(p.after, p.ops) : [];
+    if (lines.length) {
+      t.hl = { lines: new Set(lines), t0: performance.now(), ms: p.highlightSeconds * 1000 };
+      if (frames.length === 1 && activeKey === t.key) scrollToLine(lines[0], true); // 재생을 건너뛰었어도 바뀐 곳으로
+    }
+    dirty = true;
+  }
+
+  async function pump() {
+    if (pumping) return;
+    pumping = true;
+    try {
+      while (queue.length) {
+        const p = queue.shift();
+        try { await play(p); } catch (e) { console.error('[Agent Live View] 재생 오류', e); }
+      }
+    } finally {
+      pumping = false;
+      setIdle();
+    }
+  }
+
+  // ── 안내 줄 ──
+  function button(label, onClick, secondary) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (secondary) b.className = 'secondary';
+    b.addEventListener('click', () => onClick(b));
+    return b;
+  }
+  function banner(text, parts = [], extraClass = '') {
+    const d = document.createElement('div');
+    d.className = `banner ${extraClass}`.trim();
+    const m = document.createElement('span');
+    m.className = 'msg';
+    m.textContent = text;
+    d.appendChild(m);
+    for (const p of parts) d.appendChild(p);
+    bannersEl.appendChild(d);
+  }
+  function showNote(text) {
+    note = text;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { note = null; renderBanners(); }, 8000);
+    renderBanners();
+  }
+
+  async function registerHooks(btn) {
+    btn.disabled = true;
+    try {
+      const r = await orca.plugin.request('hooks.register');
+      showNote(r && r.message ? r.message : '훅을 등록했습니다.');
+    } catch (e) {
+      showNote(`훅 등록 실패: ${e && e.message ? e.message : e}`);
+    } finally { btn.disabled = false; }
+  }
+
+  function renderBanners() {
+    bannersEl.textContent = '';
+    if (note) banner(note, [], 'note');
+    if (hooksState) {
+      if (!hooksState.length) {
+        banner('Claude Code·Codex 설정 폴더(~/.claude, ~/.codex)를 찾지 못했습니다. 에이전트를 한 번 실행한 뒤 패널을 다시 열어 주세요.');
+      } else if (hooksState.some((h) => h.state !== 'current')) {
+        const broken = hooksState.some((h) => h.state === 'broken');
+        banner(broken ? '훅이 가리키는 Node.js를 찾을 수 없습니다.' : '에이전트 훅이 등록되지 않았습니다. 등록해야 수정이 여기에 보입니다.',
+          [button(broken ? '다시 등록' : '등록', registerHooks)]);
+      }
+    }
+    if (fallbackUrl) {
+      const input = document.createElement('input');
+      input.readOnly = true;
+      input.value = fallbackUrl;
+      const copy = button('복사', async () => {
+        try { await navigator.clipboard.writeText(fallbackUrl); showNote('주소를 복사했습니다. Orca 브라우저 탭에 붙여 넣어 주세요.'); } catch { input.select(); showNote('주소를 선택했습니다. Cmd/Ctrl+C로 복사해 주세요.'); }
+      });
+      const parts = [input, copy];
+      if (orca && orca.shell && orca.shell.openExternal) {
+        parts.push(button('외부 브라우저로 열기', async () => { try { await orca.shell.openExternal(fallbackUrl); } catch { /* 취소 */ } }, true));
+      }
+      banner('웹 화면 칸을 자동으로 열지 못했습니다:', parts);
+    }
+  }
+
+  // ── 글꼴 ──
+  function applyTypography(ty) {
+    if (!ty) return;
+    const size = Number(ty.fontSize) || 12;
+    const lhRaw = Number(ty.lineHeight) || 0;
+    lineHeight = lhRaw > 8 ? Math.round(lhRaw) : Math.round(size * (lhRaw || 1.6));
+    const root = document.documentElement.style;
+    root.setProperty('--alv-font-size', `${size}px`);
+    root.setProperty('--alv-line', `${lineHeight}px`);
+    if (ty.cssFontFamily) root.setProperty('--alv-mono', ty.cssFontFamily);
+    dirty = true;
+  }
+
+  // ── 시작 ──
+  view.addEventListener('scroll', () => { dirty = true; }, { passive: true });
+  renderTabs();
+  renderBanners();
+  requestAnimationFrame(frame);
+  if (!orca || !orca.plugin) return; // Orca 밖(일반 브라우저)에서 열면 빈 화면만
+
+  orca.plugin.on('replay.play', (p) => { queue.push(p); pump(); });
+  orca.plugin.on('replay.reset', (r) => { for (const t of tabs.values()) if (t.root === (r && r.root)) t.marks = []; dirty = true; });
+  orca.plugin.on('focus', (f) => { focused = f && f.workspaceId != null ? f.workspaceId : null; renderTabs(); });
+  orca.plugin.on('state', (s) => {
+    if (s && 'hooks' in s) hooksState = s.hooks;
+    if (s && 'fallbackUrl' in s) fallbackUrl = s.fallbackUrl;
+    renderBanners();
+  });
+  if (orca.on) {
+    orca.on('theme', () => { dirty = true; });
+    try { orca.on('editor.typography.changed', applyTypography); } catch { /* 오래된 Orca */ }
+  }
+  if (orca.host && orca.host.call) orca.host.call('editor.readTypography').then(applyTypography).catch(() => {});
+
+  orca.plugin.request('panel.hello').then((r) => {
+    focused = r && r.focused != null ? r.focused : null;
+    hooksState = (r && r.hooks) || [];
+    fallbackUrl = (r && r.fallbackUrl) || null;
+    for (const p of (r && r.plays) || []) { const t = upsertTab(p); t.text = p.after == null ? '' : p.after; }
+    renderTabs();
+    renderBanners();
+  }).catch(() => { showNote('워커에 연결하지 못했습니다. 플러그인 로그를 확인해 주세요.'); });
+  setInterval(() => { orca.plugin.request('panel.ping').catch(() => {}); }, PING_MS);
+})();

@@ -79,10 +79,10 @@ function createPipeline(deps) {
       let ev;
       try { ev = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { if (old()) { try { fs.unlinkSync(full); } catch { /* */ } } continue; }
       try { fs.unlinkSync(full); } catch { continue; } // 가져가기(이미 다른 쪽이 가져갔으면 건너뜀)
-      if (t - (ev.ts || 0) > STALE_MS) continue;
-      if (!deps.settings().enabled) continue;
+      if (t - (ev.ts || 0) > STALE_MS) { log(`오래된 이벤트 버림: ${name}`); continue; }
+      if (!deps.settings().enabled) { log('꺼져 있어 이벤트 버림'); continue; }
       const n = normalizeEvent(ev);
-      if (!agentOn(n.agent)) continue;
+      if (!agentOn(n.agent)) { log(`${n.agent} 끔: 이벤트 버림`); continue; }
       queue.push(n);
     }
     return pump();
@@ -90,12 +90,16 @@ function createPipeline(deps) {
 
   function pump() {
     if (pumping) return pumping;
+    if (!queue.length) return Promise.resolve();
     pumping = (async () => {
+      // 한 번 양보한다: 기다릴 일 없이 끝나면 finally(pumping = null)가 위 대입보다 먼저 돌아 pumping이 영영 남는다
+      await null;
       try {
         while (queue.length) {
           const ev = queue.shift();
           let changes = [];
           try { changes = changesFromEvent(ev, { previous: (f) => lastShown.get(f) }); } catch (e) { log(`변경 읽기 오류: ${e.message}`); }
+          log(`${ev.agent}${ev.subagent ? `·${ev.subagent}` : ''} ${ev.tool}: ${changes.map((c) => P.basename(c.file)).join(', ') || '(바뀐 파일 없음)'}`);
           for (const c of changes) {
             try { await playChange(ev, c); } catch (e) { log(`처리 오류: ${e && e.stack}`); }
           }
@@ -132,7 +136,7 @@ function createPipeline(deps) {
       newRequest: staleRoots.delete(root), typing: s.typingReplay !== false, highlightSeconds: Number(s.highlightSeconds) || 0,
       before: large ? null : change.before, after: tooBig ? null : change.after,
       ops: large ? null : ops.map((op) => ({ at: op.at, del: op.del, ins: op.ins, steps: typingPlan(op.ins, { cps: s.typingSpeed, maxMs: budget }) })),
-      marks: all.filter((m) => m.file === change.file).map((m) => ({ n: m.n, line: m.line, color: m.color })),
+      marks: s.numberBadges ? all.filter((m) => m.file === change.file).map((m) => ({ n: m.n, line: m.line, color: m.color })) : [],
       large,
     };
     // 보고 있는 워크스페이스의 이번 요청 첫 수정이면 패널을 앞으로(재생을 놓치지 않게). 보내기 전에 열어 둔다
