@@ -259,10 +259,12 @@ test('browser가 fallback을 주면 state에 fallbackUrl을 보낸다', async ()
 test('current()는 지금 요청의 파일마다 마지막 결과만, 재생 없이(typing: false) 돌려준다', async () => {
   const { home, root, p } = setup();
   const file = path.join(root, 'a.txt');
-  await drop(home, { file, after: 'b\n', old: 'a', neu: 'b' });
+  const t0 = Date.now();
+  await drop(home, { file, after: 'b\n', old: 'a', neu: 'b', ts: t0 });
   await p.scan();
-  await drop(home, { file, after: 'c\n', old: 'b', neu: 'c' });
-  await drop(home, { file: path.join(root, 'z.txt'), after: 'y\n', old: 'x', neu: 'y' });
+  // 시각을 정해 준다: 같은 밀리초면 파일 이름의 난수가 순서를 정해 번호가 뒤바뀔 수 있다(macOS CI에서 실제로 났음)
+  await drop(home, { file, after: 'c\n', old: 'b', neu: 'c', ts: t0 + 1 });
+  await drop(home, { file: path.join(root, 'z.txt'), after: 'y\n', old: 'x', neu: 'y', ts: t0 + 2 });
   await p.scan();
   const cur = p.current();
   assert.deepEqual(cur.map((x) => [x.rel, x.after, x.typing]).sort(), [['a.txt', 'c\n', false], ['z.txt', 'y\n', false]]);
