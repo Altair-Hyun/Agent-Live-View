@@ -78,3 +78,13 @@ test('기억은 최대 20개, 새것이 앞, 겹치지 않는다', async () => {
   assert.equal(storage.data.relayOrigins.length, 20);
   assert.equal(storage.data.relayOrigins[0], 'http://127.0.0.1:61000');
 });
+
+test('개발 서버 경로가 //로 시작해도(//evil.example/x) 중계 주소 밖으로 나가지 않는다', async () => {
+  const cli = fakeCli();
+  const b = createBrowser({ cli, storage: memStorage() });
+  const r = await b.ensure({ root: '/r', devUrl: 'http://localhost:5173//evil.example/x?y=1', proxy: proxy() });
+  assert.equal(r.action, 'created');
+  assert.equal(new URL(r.url).origin, 'http://127.0.0.1:60001');
+  assert.equal(r.url, 'http://127.0.0.1:60001//evil.example/x?y=1');
+  assert.equal(new URL(cli.calls[1][1]).origin, 'http://127.0.0.1:60001');
+});
