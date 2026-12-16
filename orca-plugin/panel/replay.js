@@ -106,6 +106,20 @@
     return out;
   }
 
+  /**
+   * 줄 끝 번호 배지. SVG로 그려 숫자를 정확히 가운데에 둔다: CSS 글자 정렬은 글꼴마다 위아래로 어긋난다.
+   * 한 자리는 원, 두 자리 이상은 알약 모양. 숫자의 높이(대문자 높이 ≈ 글자 크기의 0.7)를 기준으로 세로 가운데를 맞춘다.
+   */
+  function badgeSvg(n, color) {
+    const label = String(n);
+    const h = Math.max(16, Math.round(lineHeight * 0.88));
+    const fs = Math.round(h * 0.62 * 2) / 2;
+    const w = label.length <= 1 ? h : Math.round(h + (label.length - 1) * fs * 0.62);
+    return `<svg class="badge" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}번">`
+      + `<rect width="${w}" height="${h}" rx="${h / 2}" fill="${color}"/>`
+      + `<text x="${w / 2}" y="${(h / 2 + fs * 0.355).toFixed(2)}" text-anchor="middle" font-size="${fs}" fill="#fff">${esc(label)}</text></svg>`;
+  }
+
   /** 끝난 뒤 강조의 지금 진하기(0이면 없음): 설정 초 동안 보이고 마지막 1.5초에 여섯 단계로 옅어진다 */
   function hlAlpha(t, now) {
     if (!t.hl) return 0;
@@ -149,8 +163,7 @@
       const bg = lit
         ? `background:rgba(46,204,113,${alpha});box-shadow:inset 3px 0 0 rgba(46,204,113,${Math.min(0.9, alpha * 3).toFixed(2)})`
         : (caretCol != null ? `background:${hexA(t.color, 0.07)}` : '');
-      // 웹 화면의 번호 네모와 같은 모양: 둥근 배지 안에 숫자(①처럼 원 문자를 쓰면 배지 안에서 너무 작게 보인다)
-      const b = (badges.get(i) || []).map((m) => `<span class="badge" style="background:${safeColor(m.color)}">${esc(m.n)}</span>`).join('');
+      const b = (badges.get(i) || []).map((m) => badgeSvg(m.n, safeColor(m.color))).join('');
       html += `<div class="ln" style="top:${i * lineHeight}px;${bg}"><span class="no">${i + 1}</span><span class="tx">${lineHtml(line, t.lang, caretCol, selFrom, selTo, t.label, t.color)}</span>${b}</div>`;
     }
     canvas.innerHTML = html;
