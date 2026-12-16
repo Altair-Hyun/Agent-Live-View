@@ -28,7 +28,12 @@ function createBrowser({ cli, storage, log = () => {} }) {
     try { d = new URL(devUrl); } catch { return none; }
     if (!/^https?:$/.test(d.protocol) || !LOCAL_HOSTS.has(d.hostname)) return none;
     if (proxy.viewers > 0) return none;
-    const url = new URL(d.pathname + d.search, proxy.origin).href;
+    // 중계 주소에 경로·쿼리만 바꿔 끼운다. new URL(경로, origin)은 '//evil.example/x' 같은 경로를 다른 호스트로 읽는다
+    const u = new URL(proxy.origin);
+    u.pathname = d.pathname;
+    u.search = d.search;
+    if (u.origin !== new URL(proxy.origin).origin) return none;
+    const url = u.href;
     const known = await remember(proxy.origin);
     if (!cli) return { action: 'fallback', url };
     const hit = (await cli.tabList(root)).find((t) => known.includes(originOf(t.url)));
