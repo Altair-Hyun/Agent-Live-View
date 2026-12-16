@@ -11,6 +11,7 @@ Agent Live View는 Claude Code나 Codex 같은 AI 에이전트가 파일을 고�
 | [05-install-and-release.md](05-install-and-release.md) | 설치, 훅 등록, 테스트, 릴리스 만드는 순서 |
 | [06-decisions.md](06-decisions.md) | 내린 결정과 그 이유 |
 | [07-todo.md](07-todo.md) | 남은 일과 확인하지 못한 것 |
+| [08-orca-plugin.md](08-orca-plugin.md) | Orca 플러그인: 화면, 설치, 설정, VS Code와 함께 쓰기, 한계, 제거 |
 
 - 저장소: https://github.com/Altair-Hyun/Agent-Live-View
 - 영어 소개는 저장소 맨 위 [README.md](../README.md)에 있습니다.
