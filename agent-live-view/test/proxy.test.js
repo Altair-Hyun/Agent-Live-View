@@ -147,3 +147,71 @@ test('proxy: 페이지가 보낸 화면을 받고, 저장한 화면을 다시 �
   assert.equal((await get(`${p.origin}/__agent_live_view__/screen/zz/after`)).res.statusCode, 404);
   p.close(); target.close();
 });
+
+/** Host·Origin 헤더를 직접 정해 보내는 요청 */
+const send = (url, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const req = http.request(url, { method, headers }, (res) => {
+    let b = '';
+    res.on('data', (c) => { b += c; });
+    res.on('end', () => resolve({ status: res.statusCode, body: b }));
+  });
+  req.on('error', reject);
+  req.end(body);
+});
+
+/** 날것의 WebSocket 연결 요청을 보내고, 서버가 끊을 때까지 받은 답 */
+const rawUpgrade = (port, headers) => new Promise((resolve) => {
+  const s = net.connect(port, '127.0.0.1', () => {
+    s.write(`GET /hmr HTTP/1.1\r\n${headers.map((h) => `${h}\r\n`).join('')}Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n`);
+  });
+  let buf = '';
+  s.on('data', (d) => { buf += d; if (buf.includes('|')) s.destroy(); });
+  s.on('close', () => resolve(buf));
+  s.on('error', () => resolve(buf));
+});
+
+test('proxy: 다른 Host로 온 요청(DNS 리바인딩)은 403이고 개발 서버로 넘기지 않는다', async () => {
+  const target = await startTarget();
+  const p = await createProxy(`http://127.0.0.1:${target.address().port}`, () => 'overlay');
+  try {
+    const port = new URL(p.origin).port;
+    for (const url of [`${p.origin}/api`, `${p.origin}/`, `${p.origin}/__agent_live_view__/overlay.js`, `${p.origin}/__agent_live_view__/events`]) {
+      const r = await send(url, { headers: { host: `evil.example:${port}` } });
+      assert.equal(r.status, 403, url);
+      assert.doesNotMatch(r.body, /host|overlay|<html/);
+    }
+    assert.equal((await send(`${p.origin}/api`, { headers: { host: `localhost:${port}` } })).status, 200);
+    assert.equal((await send(`${p.origin}/api`)).status, 200); // 127.0.0.1:<포트>
+  } finally { p.close(); target.close(); }
+});
+
+test('proxy: 다른 사이트(Origin)에서 온 요청은 403, 중계 주소 자신의 Origin은 통과', async () => {
+  const target = await startTarget();
+  const got = [];
+  const p = await createProxy(`http://127.0.0.1:${target.address().port}`, () => '', { onSnapshot: (s) => got.push(s) });
+  try {
+    const port = new URL(p.origin).port;
+    const snap = JSON.stringify({ kind: 'after', html: '<script>x</script>' });
+    assert.equal((await send(`${p.origin}/__agent_live_view__/snapshot`, { method: 'POST', headers: { origin: 'https://evil.example' }, body: snap })).status, 403);
+    assert.equal((await send(`${p.origin}/api`, { headers: { origin: 'null' } })).status, 403);
+    assert.deepEqual(got, [], '다른 사이트가 보낸 화면은 받지 않는다');
+    assert.equal((await send(`${p.origin}/api`, { headers: { origin: p.origin } })).status, 200);
+    assert.equal((await send(`${p.origin}/api`, { headers: { origin: `http://localhost:${port}` } })).status, 200);
+    assert.equal((await send(`${p.origin}/__agent_live_view__/snapshot`, { method: 'POST', headers: { origin: p.origin }, body: snap })).status, 204);
+    assert.equal(got.length, 1);
+  } finally { p.close(); target.close(); }
+});
+
+test('proxy: 다른 Host나 Origin의 WebSocket 연결은 거절하고 개발 서버로 잇지 않는다', async () => {
+  const target = await startTarget();
+  const p = await createProxy(`http://127.0.0.1:${target.address().port}`, () => '');
+  try {
+    const port = new URL(p.origin).port;
+    for (const headers of [[`Host: evil.example:${port}`], [`Host: 127.0.0.1:${port}`, 'Origin: https://evil.example']]) {
+      const reply = await rawUpgrade(port, headers);
+      assert.match(reply, /^HTTP\/1\.1 403/, headers.join(' '));
+      assert.doesNotMatch(reply, /101 Switching Protocols/);
+    }
+    assert.match(await rawUpgrade(port, [`Host: 127.0.0.1:${port}`, `Origin: ${p.origin}`]), /101 Switching Protocols/);
+  } finally { p.close(); target.close(); }
+});

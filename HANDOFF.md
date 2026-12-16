@@ -9,9 +9,9 @@
 설명은 [docs/08-orca-plugin.md](docs/08-orca-plugin.md), 설계는 [docs/superpowers/specs/2026-12-16-orca-plugin-design.md](docs/superpowers/specs/2026-12-16-orca-plugin-design.md)에 있다.
 
 - **눈으로 확인할 것:** 브라우저 칸(오른쪽 분할)과 패널이 열릴 때 키보드 초점이 채팅·터미널에 남는지. 아직 확인 못 함.
-- **보안 (VS Code 확장에도 해당):** 공유 `lib/proxy.js`는 `POST /__agent_live_view__/snapshot`을 인증하지 않고, 저장 화면을 중계 주소에서 다시 보여 준다. 그래서 다른 웹 페이지가 HTML을 심어 둘 수 있다(저장형 XSS).
-  - Orca 플러그인은 화면 저장을 꺼서 피했다. VS Code 확장(`extension.js`)은 아직 켜져 있다.
-  - 고치는 방법: 중계 서버마다 비밀 값을 만들어 `overlay.js`가 함께 보내게 하고 확인한다. `Origin`도 확인하고, 저장 화면에는 CSP를 붙인다.
+- **보안 (해결, 2026-12-16):** 공유 중계 서버(`agent-live-view/lib/proxy.js`)가 이제 자기 주소(`127.0.0.1`·`localhost:<포트>`)로 온 요청만 받는다. 다른 `Host`(DNS 리바인딩)나 다른 사이트의 `Origin`은 403이다. VS Code와 Orca 모두 적용됐다.
+  - 그래서 다른 사이트가 화면 저장(`snapshot`)으로 HTML을 심는 길도 막혔다.
+  - 전·후 화면을 Orca에서 다시 켤 때는 남은 대비를 더한다: 중계 서버마다 비밀 값, 저장 화면 CSP.
 - **보안 (VS Code 확장):** `extension.js` `ensureBrowser`의 `new URL(d.pathname + d.search, proxy.origin)`은 경로가 `//`로 시작하면 다른 호스트로 간다. Orca 쪽(`orca-plugin/lib/browser.js`)은 고쳤다.
 - **기록 화면 (Orca 다음 버전):** 목록·다시 보기·전·후 화면·대화 이어 가기(`agent.resume`). 전·후 화면은 위 보안 문제를 고친 뒤에 켠다.
 - **배포:** 지금은 폴더 설치만 된다. Git·카탈로그로 내려면 정할 것이 있다.

@@ -27,7 +27,7 @@ flowchart LR
 | `agent-live-view/extension.js` | VS Code 확장 본체 | 전달 폴더 감시, 재생, 꾸밈, 칸 배치, 브라우저 열기, 번호 기록, 설정 반영 |
 | `agent-live-view/lib/replay.js` | 순수 함수 | 수정 알림 → 바뀌기 전·후 내용, diff → 지우기/치기 단계, 타이핑 계획 |
 | `agent-live-view/lib/marks.js` | 순수 함수 + 저장 | 바뀐 곳 설명(줄·선택자·글자), "#N" 해석, 문맥 문장, 번호·설정 파일 저장 |
-| `agent-live-view/lib/proxy.js` | 중계 서버 | HTML에 스크립트 한 줄 삽입, HMR(WebSocket) 그대로 통과, SSE로 번호 전송, 연결된 페이지 수, 화면 받기(`snapshot`)·저장 화면 보여 주기(`screen/<요청>/<전·후>`) |
+| `agent-live-view/lib/proxy.js` | 중계 서버 | HTML에 스크립트 한 줄 삽입, HMR(WebSocket) 그대로 통과, SSE로 번호 전송, 연결된 페이지 수, 화면 받기(`snapshot`)·저장 화면 보여 주기(`screen/<요청>/<전·후>`) 자기 주소(`127.0.0.1`·`localhost:<포트>`)로 온 요청만 받고, 다른 Host·Origin은 403 |
 | `agent-live-view/lib/devserver.js` | 개발 서버 찾기 | macOS·Linux는 `lsof`(포트를 연 프로세스의 작업 폴더), Windows는 PowerShell(포트를 연 프로세스의 실행 명령에 프로젝트 경로가 있는지) |
 | `agent-live-view/lib/hooks-setup.js` | 훅 등록·해제 | 훅 파일 복사, node 찾기, 설정 파일에 우리 항목만 더하고 빼기, 등록 상태, 기록 찾기 스킬 깔기·지우기 |
 | `agent-live-view/uninstall.js` | 확장 제거 스크립트 | VS Code가 확장을 완전히 지울 때 부름(`package.json`의 `vscode:uninstall`). 우리 훅 항목만 빼고 `~/.claude/agent-live-view`를 지움 |

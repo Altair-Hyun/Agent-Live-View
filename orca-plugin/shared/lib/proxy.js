@@ -3,7 +3,9 @@
 // - Passes HMR (WebSocket) connections through unchanged
 // - Sends change notices to the page with SSE (server push)
 // - Receives screen snapshots from the page (POST snapshot) and shows saved ones again (GET screen/…)
-// Accepts connections only from this computer (127.0.0.1).
+// Accepts connections only from this computer (127.0.0.1), and only requests addressed to the relay itself:
+// a Host other than 127.0.0.1/localhost:<port> (DNS rebinding) or an Origin from another site gets 403.
+// Without this, the relay would also undo the dev server's own Host check, because it rewrites Host when forwarding.
 'use strict';
 const http = require('http');
 const net = require('net');
@@ -32,6 +34,11 @@ function createProxy(target, overlaySource, screens = {}) {
   let lastMarks = null;
 
   const server = http.createServer((req, res) => {
+    if (!trusted(req)) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
     if (req.url === `${PREFIX}overlay.js`) {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       res.end(overlaySource());
@@ -89,6 +96,10 @@ function createProxy(target, overlaySource, screens = {}) {
 
   // WebSocket and other upgrades: replace Host and pipe the raw connection straight through
   server.on('upgrade', (req, socket, head) => {
+    if (!trusted(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     const upstream = net.connect(Number(t.port), t.hostname, () => {
       const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
@@ -106,6 +117,19 @@ function createProxy(target, overlaySource, screens = {}) {
   });
 
   const origin = () => `http://127.0.0.1:${server.address().port}`;
+
+  /** 중계 주소 자신에게 온 요청인가: Host는 127.0.0.1·localhost:<포트>, Origin이 있으면 그 주소(http/ws)여야 한다 */
+  function trusted(req) {
+    const port = server.address().port;
+    const ok = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+    if (!ok.has(String(req.headers.host || '').toLowerCase())) return false;
+    const from = req.headers.origin;
+    if (from === undefined) return true; // 주소창으로 연 페이지, 같은 주소의 일반 요청
+    try {
+      const u = new URL(from);
+      return (u.protocol === 'http:' || u.protocol === 'ws:') && ok.has(u.host.toLowerCase());
+    } catch { return false; } // 'null' 등
+  }
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => resolve({
