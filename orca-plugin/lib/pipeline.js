@@ -14,7 +14,8 @@ const history = require('../shared/lib/history');
 const { inboxDir } = require('./home');
 
 const STALE_MS = 60_000;
-const LARGE_CHARS = 200_000;
+// 워커→패널 메시지는 256 KiB까지다. 글자 수가 아니라 UTF-8 바이트로 잰다(한글은 글자당 3바이트)
+const LARGE_BYTES = 200_000;
 const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
 const OTHER_COLOR = '#A855F7';
 /** 에이전트별 켜기/끄기 설정. 목록에 없는 에이전트는 늘 보여 준다 */
@@ -122,23 +123,26 @@ function createPipeline(deps) {
     if (ops.length) recordHistory(ev, change, root, fresh, preview);
     lastShown.set(change.file, change.after);
 
-    const large = change.before.length + change.after.length > LARGE_CHARS;
+    const afterBytes = Buffer.byteLength(change.after);
+    const large = Buffer.byteLength(change.before) + afterBytes > LARGE_BYTES;
+    const tooBig = afterBytes > LARGE_BYTES; // 결과만으로도 넘으면 내용 없이 보낸다(패널은 "커서 보여 주지 않음")
     const budget = Math.min(3500, Math.max(400, 6000 / Math.max(1, ops.length)));
     const play = {
       id: `${ev.ts || now()}-${++seq}`, root, workspaceId, file: change.file, rel, agent, label, color,
       newRequest: staleRoots.delete(root), typing: s.typingReplay !== false, highlightSeconds: Number(s.highlightSeconds) || 0,
-      before: large ? null : change.before, after: change.after,
+      before: large ? null : change.before, after: tooBig ? null : change.after,
       ops: large ? null : ops.map((op) => ({ at: op.at, del: op.del, ins: op.ins, steps: typingPlan(op.ins, { cps: s.typingSpeed, maxMs: budget }) })),
       marks: all.filter((m) => m.file === change.file).map((m) => ({ n: m.n, line: m.line, color: m.color })),
       large,
     };
-    current.set(`${root}\0${change.file}`, play);
     // 보고 있는 워크스페이스의 이번 요청 첫 수정이면 패널을 앞으로(재생을 놓치지 않게). 보내기 전에 열어 둔다
     if (workspaceId !== null && workspaceId === deps.focused() && !panelShown.has(root)) {
       panelShown.add(root);
       try { await deps.openPanel(); } catch (e) { log(`패널 열기 오류: ${e.message}`); }
     }
     deps.post('replay.play', play);
+    // 보낸 뒤에 기억한다: 패널이 열리며 받는 current()에 이 재생이 결과로 먼저 들어가 깜빡이지 않게
+    current.set(`${root}\0${change.file}`, play);
   }
 
   async function openWeb(root, devUrl, origin) {
@@ -231,4 +235,4 @@ function createPipeline(deps) {
   };
 }
 
-module.exports = { createPipeline, normalizeEvent, STALE_MS, LARGE_CHARS, AGENT_COLORS };
+module.exports = { createPipeline, normalizeEvent, STALE_MS, LARGE_BYTES, AGENT_COLORS };

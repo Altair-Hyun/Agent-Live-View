@@ -37,6 +37,123 @@
           "mode": "stroke"
         }
       }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "alv",
+        "text": "Agent Live View",
+        "icon": "activity",
+        "tooltip": "에이전트 수정 재생: 켜짐 (눌러서 끄기)",
+        "command": "toggle"
+      }
+    ],
+    "commands": [
+      {
+        "id": "toggle",
+        "title": "Agent Live View: 켜기/끄기"
+      },
+      {
+        "id": "hooks.register",
+        "title": "Agent Live View: 훅 등록"
+      },
+      {
+        "id": "hooks.unregister",
+        "title": "Agent Live View: 훅 해제"
+      },
+      {
+        "id": "panel.open",
+        "title": "Agent Live View: 패널 열기"
+      }
+    ],
+    "settings": [
+      {
+        "key": "enabled",
+        "title": "켜기",
+        "type": "boolean",
+        "default": true,
+        "description": "전체 켜기/끄기. 끄면 아무것도 보여 주지 않는다(상태 표시줄의 Agent Live View를 눌러도 된다)."
+      },
+      {
+        "key": "typingReplay",
+        "title": "타이핑 재생",
+        "type": "boolean",
+        "default": true,
+        "description": "고친 내용을 한 글자씩 쳐서 보여 준다. 끄면 결과만 바로 보여 준다."
+      },
+      {
+        "key": "typingSpeed",
+        "title": "입력 속도",
+        "type": "number",
+        "default": 45,
+        "minimum": 5,
+        "description": "초당 입력 글자 수."
+      },
+      {
+        "key": "highlightSeconds",
+        "title": "강조 시간",
+        "type": "number",
+        "default": 6,
+        "minimum": 0,
+        "description": "재생 뒤 바뀐 줄을 강조하는 시간(초). 0이면 강조하지 않는다."
+      },
+      {
+        "key": "openBrowser",
+        "title": "브라우저 칸 열기",
+        "type": "boolean",
+        "default": true,
+        "description": "화면 파일을 고치면 개발 서버를 Orca 브라우저로 오른쪽 열에 띄운다."
+      },
+      {
+        "key": "numberBadges",
+        "title": "번호 네모",
+        "type": "boolean",
+        "default": true,
+        "description": "바뀐 곳에 번호를 붙인다(브라우저 화면·Changed this time 목록·재생 패널 줄 옆)."
+      },
+      {
+        "key": "numberReferences",
+        "title": "번호로 말하기",
+        "type": "boolean",
+        "default": true,
+        "description": "\"2번\"·\"#2\"라고 하면 그 번호의 파일·줄·화면 요소를 에이전트에게 알려 준다."
+      },
+      {
+        "key": "agentsClaudeCode",
+        "title": "Claude Code",
+        "type": "boolean",
+        "default": true,
+        "description": "Claude Code가 고친 것을 보여 준다."
+      },
+      {
+        "key": "agentsCodex",
+        "title": "Codex",
+        "type": "boolean",
+        "default": true,
+        "description": "Codex가 고친 것을 보여 준다."
+      },
+      {
+        "key": "historyMaxRequests",
+        "title": "요청 기록 개수",
+        "type": "integer",
+        "default": 100,
+        "minimum": 1,
+        "maximum": 1000,
+        "description": "프로젝트마다 최근 몇 개까지 남길지(1~1000). 넘으면 오래된 것부터 지웁니다."
+      },
+      {
+        "key": "historyDays",
+        "title": "요청 기록 기간",
+        "type": "integer",
+        "default": 15,
+        "minimum": 1,
+        "maximum": 365,
+        "description": "며칠까지 남길지(1~365). 개수와 기간 중 하나라도 넘으면 오래된 것부터 지웁니다."
+      }
     ]
   }
 }

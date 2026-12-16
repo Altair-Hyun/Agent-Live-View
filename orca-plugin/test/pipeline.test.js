@@ -286,3 +286,18 @@ test('기록: 수정이 요청 기록에 남고, 페이지가 보낸 "후" 화�
   assert.deepEqual(screen.marks.map((m) => m.n), [1]);
   assert.equal(p.getScreen(`${rec.id}/before`), null);
 });
+
+test('크기는 바이트로 잰다: 한글 7만 자(약 21만 바이트)면 large, 결과 하나만으로 20만 바이트가 넘으면 after도 null', async () => {
+  const { home, root, rec, p } = setup();
+  const ko = `${'가'.repeat(35_000)}\n새\n`; // 약 10.5만 바이트: 전·후 합쳐 20만 바이트 넘음
+  await drop(home, { file: path.join(root, 'ko.txt'), after: ko, old: '옛', neu: '새' });
+  const huge = `${'가'.repeat(70_000)}\n새\n`; // 약 21만 바이트: 결과만으로 넘음
+  await drop(home, { file: path.join(root, 'huge.txt'), after: huge, old: '옛', neu: '새', ts: Date.now() + 1 });
+  await p.scan();
+  const [a, b] = plays(rec);
+  assert.equal(a.large, true);
+  assert.equal(a.after, ko);
+  assert.equal(b.large, true);
+  assert.equal(b.after, null);
+  assert.ok(Buffer.byteLength(JSON.stringify(b)) < 256 * 1024);
+});
