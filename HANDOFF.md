@@ -18,7 +18,11 @@
   - 태그 이름: `v*` 태그는 VS Code 릴리스가 쓰고 있다.
   - 하위 폴더 설치가 되는지 확인해야 한다.
   - 라이선스: 지금 `UNLICENSED`.
-- **Windows·Codex:** Windows의 `orca` 위치, Orca에서 Codex 훅·`apply_patch`가 오는지 확인 못 함.
+- **Codex:** Orca에서 Codex 훅·`apply_patch`가 오는지 확인 못 함.
+- **Windows (2026-12-16, Windows 11 ARM64 가상 머신, Orca 1.4.308):**
+  - 해결: Orca를 설치해도 `PATH`에 `orca`가 없어 웹 화면이 안 열리던 문제. 이제 `findOrca`가 워커를 돌리는 `Orca.exe` 옆의 `resources\bin\orca.exe`를 찾는다.
+  - 데모 이벤트로 패널 재생·꺼내기, 2열 브라우저, 번호를 확인했다. 두 테스트 묶음도 ARM64에서 통과했다.
+  - 아직: 훅 등록과 실제 에이전트(채팅·터미널)의 수정. `findNode`는 워커의 `PATH`와 `Program Files\nodejs`만 본다.
 
 ## 1. README 꾸미기
 
