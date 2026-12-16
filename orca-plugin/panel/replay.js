@@ -10,7 +10,6 @@
   const $ = (id) => document.getElementById(id);
   const view = $('view'), canvas = $('canvas'), tabsEl = $('tabs'), bannersEl = $('banners'), foot = $('foot'), statusEl = $('status');
 
-  const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
   const FADE_STEPS = [0.30, 0.24, 0.18, 0.13, 0.08, 0.04];
   const FADE_MS = 1500;
   const PING_MS = 5000;
@@ -150,7 +149,8 @@
       const bg = lit
         ? `background:rgba(46,204,113,${alpha});box-shadow:inset 3px 0 0 rgba(46,204,113,${Math.min(0.9, alpha * 3).toFixed(2)})`
         : (caretCol != null ? `background:${hexA(t.color, 0.07)}` : '');
-      const b = (badges.get(i) || []).map((m) => `<span class="badge" style="background:${safeColor(m.color)}">${m.n >= 1 && m.n <= 20 ? CIRCLED[m.n - 1] : esc(m.n)}</span>`).join('');
+      // 웹 화면의 번호 네모와 같은 모양: 둥근 배지 안에 숫자(①처럼 원 문자를 쓰면 배지 안에서 너무 작게 보인다)
+      const b = (badges.get(i) || []).map((m) => `<span class="badge" style="background:${safeColor(m.color)}">${esc(m.n)}</span>`).join('');
       html += `<div class="ln" style="top:${i * lineHeight}px;${bg}"><span class="no">${i + 1}</span><span class="tx">${lineHtml(line, t.lang, caretCol, selFrom, selTo, t.label, t.color)}</span>${b}</div>`;
     }
     canvas.innerHTML = html;
