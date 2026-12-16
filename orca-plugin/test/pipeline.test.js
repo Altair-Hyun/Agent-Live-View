@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { createPipeline } = require('../lib/pipeline');
+const { createPipeline, webMarks } = require('../lib/pipeline');
 const { buildEvent } = require('../shared/edit-hook');
 const { loadMarks, marksFile, writeJsonAtomic } = require('../shared/lib/marks');
 const H = require('../shared/lib/history');
@@ -84,12 +84,12 @@ test('Edit 하나 → replay.play 하나: ops를 이어 적용하면 after, step
 
 test('번호를 1부터 매겨 Orca 홈에 저장하고, numberBadges면 broadcast에 marks와 flash를 보낸다', async () => {
   const { home, root, rec, p } = setup();
-  const file = path.join(root, 'notes.txt');
+  const file = path.join(root, 'style.css');
   await drop(home, { file, after: 'one\nTWO\nthree\nFOUR\n', old: 'two\nthree\nfour', neu: 'TWO\nthree\nFOUR' });
   await p.scan();
   const marks = loadMarks(root, home);
   assert.deepEqual(marks.map((m) => m.n), [1, 2]);
-  assert.deepEqual(marks.map((m) => m.where), ['notes.txt:2', 'notes.txt:4']);
+  assert.deepEqual(marks.map((m) => m.where), ['style.css:2', 'style.css:4']);
   assert.ok(marks.every((m) => m.agent === 'Claude Code' && m.color === '#D97757'));
   const [[r, ev]] = rec.broadcasts;
   assert.equal(r, root);
@@ -100,7 +100,7 @@ test('번호를 1부터 매겨 Orca 홈에 저장하고, numberBadges면 broadca
 
 test('numberBadges가 꺼져 있어도 번호는 저장하고 broadcast는 하지 않는다', async () => {
   const { home, root, rec, p } = setup({ settings: { numberBadges: false } });
-  await drop(home, { file: path.join(root, 'n.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await drop(home, { file: path.join(root, 'n.css'), after: 'b\n', old: 'a', neu: 'b' });
   await p.scan();
   assert.equal(loadMarks(root, home).length, 1);
   assert.equal(rec.broadcasts.length, 0);
@@ -170,7 +170,7 @@ test('UI 파일인데 preview_url이 null이면 중계 서버도 브라우저도
 });
 
 test('UI 파일과 개발 서버: 그 origin의 중계 서버를 띄우고 브라우저 칸을 연다', async () => {
-  const { home, root, rec, p } = setup();
+  const { home, root, rec, p } = setup({ workspaceFor: () => root });
   await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: 'http://localhost:5173/app' });
   await p.scan();
   assert.deepEqual(rec.ensured, [['http://localhost:5173', root]]);
@@ -228,9 +228,9 @@ test('번호 파일이 사라지면 화면 뜨기·번호 지우기·replay.rese
   assert.deepEqual(plays(rec).at(-1).marks.map((m) => m.n), [1]);
 });
 
-test('200000자가 넘는 파일은 large: true, before·ops는 null, after는 그대로', async () => {
+test('보낼 메시지가 한도를 넘는 큰 파일은 large: true, before·ops는 null, after는 그대로', async () => {
   const { home, root, rec, p } = setup();
-  const big = `${'x'.repeat(120_000)}\nNEW\n`;
+  const big = `${'x'.repeat(130_000)}\nNEW\n`; // 전·후 합쳐 약 26만 바이트
   await drop(home, { file: path.join(root, 'big.txt'), after: big, old: 'OLD', neu: 'NEW' });
   await p.scan();
   const [play] = plays(rec);
@@ -288,11 +288,11 @@ test('기록: 수정이 요청 기록에 남고, 페이지가 보낸 "후" 화�
   assert.equal(p.getScreen(`${rec.id}/before`), null);
 });
 
-test('크기는 바이트로 잰다: 한글 7만 자(약 21만 바이트)면 large, 결과 하나만으로 20만 바이트가 넘으면 after도 null', async () => {
+test('메시지 크기로 정한다: 한도(250 KiB)를 넘으면 large(결과만), 결과만으로도 넘으면 after도 null — 언제나 256 KiB 미만', async () => {
   const { home, root, rec, p } = setup();
-  const ko = `${'가'.repeat(35_000)}\n새\n`; // 약 10.5만 바이트: 전·후 합쳐 20만 바이트 넘음
+  const ko = `${'가'.repeat(50_000)}\n새\n`; // 약 15만 바이트: 전·후와 재생 단계를 합치면 넘음
   await drop(home, { file: path.join(root, 'ko.txt'), after: ko, old: '옛', neu: '새' });
-  const huge = `${'가'.repeat(70_000)}\n새\n`; // 약 21만 바이트: 결과만으로 넘음
+  const huge = `${'가'.repeat(90_000)}\n새\n`; // 약 27만 바이트: 결과만으로 넘음
   await drop(home, { file: path.join(root, 'huge.txt'), after: huge, old: '옛', neu: '새', ts: Date.now() + 1 });
   await p.scan();
   const [a, b] = plays(rec);
@@ -300,7 +300,21 @@ test('크기는 바이트로 잰다: 한글 7만 자(약 21만 바이트)면 lar
   assert.equal(a.after, ko);
   assert.equal(b.large, true);
   assert.equal(b.after, null);
-  assert.ok(Buffer.byteLength(JSON.stringify(b)) < 256 * 1024);
+  for (const x of [a, b]) assert.ok(Buffer.byteLength(JSON.stringify(x)) < 256 * 1024);
+});
+
+test('새 파일을 통째로 쓰면(Write) 재생 단계까지 합친 크기로 판단한다', async () => {
+  const { home, root, rec, p } = setup();
+  const file = path.join(root, 'big.js');
+  const body = `${'const x = "a";\n'.repeat(7000)}`; // 약 11만 바이트, 전은 빈 파일
+  fs.writeFileSync(file, body);
+  const ev = { v: 1, agent: 'Claude Code', session: { id: 's', transcript: null }, tool: 'Write', cwd: root, file, edits: null, original: '', patch: null, snapshots: { [file]: body }, preview_url: null, ts: Date.now() };
+  writeJsonAtomic(path.join(home, 'inbox', `${String(ev.ts).padStart(13, '0')}-1-9.json`), ev);
+  await p.scan();
+  const [play] = plays(rec);
+  assert.ok(Buffer.byteLength(JSON.stringify(play)) < 256 * 1024);
+  assert.equal(play.large, true);
+  assert.equal(play.after, body);
 });
 
 test('빈 전달 폴더로 먼저 scan해도(워커가 켜질 때) 그다음 이벤트를 재생한다', async () => {
@@ -320,4 +334,54 @@ test('바뀐 파일이 없는 이벤트 뒤에도 다음 이벤트를 재생한�
   await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
   await p.scan();
   assert.equal(plays(rec).length, 1);
+});
+
+test('화면 파일이 아닌 수정(.md)은 웹 화면으로 번호를 보내지 않고 패널로만 재생한다', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'docs', 'notes.md'), after: '# B\n', old: '# A', neu: '# B' });
+  await p.scan();
+  assert.equal(plays(rec).length, 1);
+  assert.deepEqual(rec.broadcasts, []);
+  assert.deepEqual(loadMarks(root, home).map((m) => m.n), [1]); // 번호 자체는 매긴다("1번"으로 말할 수 있게)
+});
+
+test('웹 화면에는 화면 파일 번호만 간다: .md(1번) 다음 App.jsx(2번)이면 2번만', async () => {
+  const { home, root, rec, p } = setup();
+  const now = Date.now();
+  await drop(home, { file: path.join(root, 'README.md'), after: 'b\n', old: 'a', neu: 'b', ts: now - 2000 });
+  await drop(home, { file: path.join(root, 'src', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', ts: now - 1000 });
+  await p.scan();
+  assert.equal(rec.broadcasts.length, 1);
+  const [[, ev]] = rec.broadcasts;
+  assert.deepEqual(ev.marks.map((m) => m.n), [2]);
+  assert.deepEqual(ev.flash, [2]);
+  assert.deepEqual(webMarks(loadMarks(root, home)).map((m) => m.n), [2]);
+});
+
+test('git 하위 폴더를 워크스페이스로 열었으면 브라우저 칸은 그 워크스페이스에, 번호는 git 최상위 기준', async () => {
+  const { home, root, rec, p } = setup({ workspaceFor: (file) => (file.startsWith(path.join(root, 'web')) ? path.join(root, 'web') : null) });
+  await drop(home, { file: path.join(root, 'web', 'App.jsx'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF', preview: 'http://localhost:5173/' });
+  await p.scan();
+  assert.equal(plays(rec)[0].workspaceId, path.join(root, 'web'));
+  assert.equal(rec.browser[0].root, path.join(root, 'web'));
+  assert.deepEqual(rec.ensured, [['http://localhost:5173', root]]);
+  assert.equal(plays(rec)[0].rel, 'web/App.jsx');
+});
+
+test('세션 폴더 밖 프로젝트의 번호도, 그 세션의 새 질문에서 함께 새 요청이 된다', async () => {
+  const { home, root, rec, p } = setup();
+  const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-other-')));
+  execFileSync('git', ['init', '-q', other]);
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await drop(home, { file: path.join(other, 'x.txt'), after: 'y\n', old: 'x', neu: 'y', ts: Date.now() + 1 });
+  await p.scan();
+  fs.unlinkSync(marksFile(root, home)); // 질문 훅은 세션 cwd(root)의 번호만 지운다
+  p.checkResets();
+  const resets = rec.posts.filter(([e]) => e === 'replay.reset').map(([, x]) => x.root).sort();
+  assert.deepEqual(resets, [root, other].sort());
+  assert.equal(fs.existsSync(marksFile(other, home)), false);
+  await drop(home, { file: path.join(other, 'x.txt'), after: 'z\n', old: 'y', neu: 'z' });
+  await p.scan();
+  assert.equal(plays(rec).at(-1).newRequest, true);
+  assert.deepEqual(plays(rec).at(-1).marks.map((m) => m.n), [1]);
 });
