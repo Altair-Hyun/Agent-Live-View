@@ -126,8 +126,9 @@ function createPipeline(deps) {
     const color = AGENT_COLORS[agent] || OTHER_COLOR;
     const root = projectRoot(P.dirname(change.file));
     const rel = relOf(root, change.file);
-    // 워크스페이스: 이 파일을 담는 Orca 워크스페이스의 경로(없으면 null). git 하위 폴더나 git이 아닌 폴더도 된다
-    const workspaceId = await deps.workspaceFor(change.file);
+    // 워크스페이스: 에이전트가 도는 곳(세션 폴더)을 담는 Orca 워크스페이스. 사용자는 그 채팅을 보고 있으므로
+    // 다른 워크스페이스의 파일을 고쳐도 거기서 재생한다. 세션 폴더가 워크스페이스가 아니면 이 파일을 담는 워크스페이스(없으면 null)
+    const workspaceId = (ev.cwd ? await deps.workspaceFor(ev.cwd) : null) ?? await deps.workspaceFor(change.file);
     const sid = ev.session && ev.session.id;
     if (sid) { if (!rootsBySession.has(sid)) rootsBySession.set(sid, new Set()); rootsBySession.get(sid).add(root); }
     const { ops } = change;
