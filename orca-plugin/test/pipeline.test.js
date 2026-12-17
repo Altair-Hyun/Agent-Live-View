@@ -44,10 +44,10 @@ function setup(over = {}) {
 }
 
 /** 파일을 쓰고(수정 후 내용), 그 수정의 이벤트를 전달 폴더에 넣는다 */
-async function drop(home, { file, after, old, neu, ts = Date.now(), agent, subagent, preview = null, tool = 'Edit' }) {
+async function drop(home, { file, after, old, neu, ts = Date.now(), agent, subagent, preview = null, tool = 'Edit', cwd = path.dirname(file) }) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, after);
-  const input = { tool_name: tool, cwd: path.dirname(file), session_id: 'sess-1', tool_input: { file_path: file, old_string: old, new_string: neu } };
+  const input = { tool_name: tool, cwd, session_id: 'sess-1', tool_input: { file_path: file, old_string: old, new_string: neu } };
   const ev = await buildEvent(input, { AGENT_LIVE_VIEW_PREVIEW_URL: 'http://localhost:5173/' });
   Object.assign(ev, { ts, preview_url: preview });
   if (agent) ev.agent = agent;
@@ -200,6 +200,24 @@ test('보고 있는 워크스페이스의 첫 수정에서만 패널을 꺼내�
   await drop(home, { file: path.join(root, 'e.txt'), after: 'f\n', old: 'e', neu: 'f' });
   await p.scan();
   assert.equal(rec.opened, 2);
+});
+
+test('세션 폴더 밖 다른 워크스페이스의 파일을 고치면, 재생은 에이전트가 도는 워크스페이스에 붙고 패널을 꺼낸다', async () => {
+  // ws1에서 도는 에이전트(세션 폴더 root)가 다른 저장소인 ws2의 파일을 고친 경우
+  const other = fs.realpathSync.native(tmp('alv-other-'));
+  execFileSync('git', ['init', '-q', other]);
+  const { home, root, rec, p } = setup({ workspaceFor: (f) => (f.startsWith(other) ? 'ws2' : 'ws1') });
+  await drop(home, { file: path.join(other, 'status.py'), after: 'b\n', old: 'a', neu: 'b', cwd: root });
+  await p.scan();
+  assert.equal(plays(rec)[0].workspaceId, 'ws1');
+  assert.equal(rec.opened, 1);
+});
+
+test('세션 폴더가 Orca 워크스페이스가 아니면, 고친 파일의 워크스페이스를 쓴다', async () => {
+  const { home, root, rec, p } = setup({ workspaceFor: (f) => (f.startsWith(root) ? 'ws2' : null) });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b', cwd: os.homedir() });
+  await p.scan();
+  assert.equal(plays(rec)[0].workspaceId, 'ws2');
 });
 
 test('다른 워크스페이스의 수정은 패널을 꺼내지 않는다', async () => {
