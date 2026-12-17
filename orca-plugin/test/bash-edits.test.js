@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const cp = require('child_process');
+const { execFileSync } = cp; // 테스트 도우미용 원본. 라이브러리 호출만 t.mock.method(cp, …)로 센다
 const {
   pathsInCommand, classifyReflog, takeBefore, changesAfter, MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
 } = require('../lib/bash-edits');
@@ -82,7 +83,7 @@ const post = (snap) => changesAfter(JSON.parse(JSON.stringify(snap))); // 훅은
 const ch = (file, before, after) => ({ file, before, after });
 
 test('sed처럼 추적 파일을 고치면 전·후가 나온다', () => {
-  const r = repo(); const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: r });
+  const r = repo(); const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: r, trusted: [r] });
   fs.writeFileSync(path.join(r, 'a.txt'), 'b\n');
   assert.deepEqual(changesAfter(snap), [{ file: path.join(r, 'a.txt'), before: 'a\n', after: 'b\n' }]);
 });
@@ -90,7 +91,7 @@ test('sed처럼 추적 파일을 고치면 전·후가 나온다', () => {
 test('새 파일은 전이 빈 글, 지운 파일·바이너리·무시 파일은 빠진다', () => {
   const r = repo();
   put(r, '.gitignore', 'ign.txt\n'); put(r, 'd.txt', 'd\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'more');
-  const snap = takeBefore({ command: 'printf n > ./new.txt; rm ./d.txt; printf x > ./bin.dat ./ign.txt', cwd: r });
+  const snap = takeBefore({ command: 'printf n > ./new.txt; rm ./d.txt; printf x > ./bin.dat ./ign.txt', cwd: r, trusted: [r] });
   put(r, 'new.txt', 'n\n'); fs.rmSync(path.join(r, 'd.txt')); put(r, 'bin.dat', 'x\0y'); put(r, 'ign.txt', 'i\n');
   fs.mkdirSync(path.join(r, 'sub')); put(r, 'sub/s.txt', 's\n'); // 새 폴더 속 새 파일도 하나씩
   assert.deepEqual(post(snap), [ch(path.join(r, 'new.txt'), '', 'n\n'), ch(path.join(r, 'sub', 's.txt'), '', 's\n')]);
@@ -100,14 +101,14 @@ test('명령 전에 이미 고쳐져 있던 파일: 명령이 안 건드리면 �
   const r = repo();
   put(r, 'c.txt', 'c\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'c');
   put(r, 'a.txt', 'a1\n'); put(r, 'c.txt', 'c1\n'); put(r, 'u.txt', 'u1\n'); // 명령 전의 수정·새 파일
-  const snap = takeBefore({ command: 'npm run fmt', cwd: r });
+  const snap = takeBefore({ command: 'npm run fmt', cwd: r, trusted: [r] });
   put(r, 'c.txt', 'c22\n'); put(r, 'u.txt', 'u22\n'); // 크기도 바꾼다(리눅스 수정 시각은 몇 ms 단위)
   assert.deepEqual(post(snap), [ch(path.join(r, 'c.txt'), 'c1\n', 'c22\n'), ch(path.join(r, 'u.txt'), 'u1\n', 'u22\n')]);
 });
 
 test('고치고 커밋까지 한 명령은 보인다', () => {
   const r = repo();
-  const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt && git commit -qam x`, cwd: r });
+  const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt && git commit -qam x`, cwd: r, trusted: [r] });
   put(r, 'a.txt', 'b\n'); git(r, 'commit', '-qam', 'x');
   assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'b\n')]);
 });
@@ -125,7 +126,7 @@ test('git 명령이 바꾼 레포는 통째로 빠진다', () => {
     put(r, 'a.txt', 'mm\n');
     if (prepare) prepare(r);
     const was = read(r, 'a.txt');
-    const snap = takeBefore({ command: `git ${name}`, cwd: r });
+    const snap = takeBefore({ command: `git ${name}`, cwd: r, trusted: [r] });
     run(r);
     assert.notEqual(read(r, 'a.txt'), was, name); // git이 파일을 바꿨다
     assert.deepEqual(post(snap), [], name);
@@ -135,7 +136,7 @@ test('git 명령이 바꾼 레포는 통째로 빠진다', () => {
 test('sed와 git reset이 한 명령이면 그 레포는 빠지지만 다른 레포 수정은 남는다', () => {
   const a = repo(); const b = repo();
   put(a, 'a.txt', 'mm\n');
-  const snap = takeBefore({ command: `git reset -q --hard && sed -i '' s/a/b/ a.txt && printf x > "${path.join(b, 'n.txt')}"`, cwd: a });
+  const snap = takeBefore({ command: `git reset -q --hard && sed -i '' s/a/b/ a.txt && printf x > "${path.join(b, 'n.txt')}"`, cwd: a, trusted: [a, b] });
   assert.deepEqual(snap.repos.map((x) => x.root), [a, b]);
   git(a, 'reset', '-q', '--hard'); put(a, 'a.txt', 'b\n'); put(b, 'n.txt', 'x');
   assert.deepEqual(post(snap), [ch(path.join(b, 'n.txt'), '', 'x')]);
@@ -145,7 +146,7 @@ test('cwd가 git이 아니면 명령에 직접 나온 파일만 본다', () => {
   const d = tmp();
   assert.deepEqual(takeBefore({ command: '', cwd: d, at: 5 }), { v: 1, at: 5, cwd: d, repos: [], loose: {} });
   put(d, 'old.txt', 'o\n'); put(d, 'keep.txt', 'k\n');
-  const snap = takeBefore({ command: 'printf x > ./n.txt && sed -i "" s/o/p/ ./old.txt ./keep.txt && touch other.txt', cwd: d });
+  const snap = takeBefore({ command: 'printf x > ./n.txt && sed -i "" s/o/p/ ./old.txt ./keep.txt && touch other.txt', cwd: d, trusted: [d] });
   assert.deepEqual(Object.keys(snap.loose), ['n.txt', 'old.txt', 'keep.txt'].map((f) => path.join(d, f)));
   put(d, 'n.txt', 'x'); put(d, 'old.txt', 'pp\n'); put(d, 'other.txt', 'z');
   assert.deepEqual(post(snap), [ch(path.join(d, 'n.txt'), '', 'x'), ch(path.join(d, 'old.txt'), 'o\n', 'pp\n')]);
@@ -153,14 +154,14 @@ test('cwd가 git이 아니면 명령에 직접 나온 파일만 본다', () => {
 
 test('명령 글자의 다른 레포도 본다(cd B && sed …)', () => {
   const a = repo(); const b = repo();
-  const snap = takeBefore({ command: `cd "${b}" && sed -i '' s/a/b/ a.txt`, cwd: a });
+  const snap = takeBefore({ command: `cd "${b}" && sed -i '' s/a/b/ a.txt`, cwd: a, trusted: [a, b] });
   put(b, 'a.txt', 'b\n');
   assert.deepEqual(post(snap), [ch(path.join(b, 'a.txt'), 'a\n', 'b\n')]);
 });
 
 test('관련 레포는 6개까지', () => {
   const rs = Array.from({ length: 7 }, () => repo({ commit: false }));
-  const snap = takeBefore({ command: `ls ${rs.slice(1).map((r) => `"${r}"`).join(' ')}`, cwd: rs[0] });
+  const snap = takeBefore({ command: `ls ${rs.slice(1).map((r) => `"${r}"`).join(' ')}`, cwd: rs[0], trusted: rs });
   assert.equal(MAX_REPOS, 6);
   assert.deepEqual(snap.repos.map((x) => x.root), rs.slice(0, 6));
 });
@@ -169,7 +170,7 @@ test('256 KiB 넘게 고쳐져 있던 파일은 전이 null', () => {
   const r = repo();
   const big = 'x'.repeat(MAX_FILE_BYTES) + '\n';
   put(r, 'a.txt', 'a1\n'); put(r, 'big.txt', big); put(r, 'big2.txt', big);
-  const snap = takeBefore({ command: 'gen', cwd: r });
+  const snap = takeBefore({ command: 'gen', cwd: r, trusted: [r] });
   const { files } = snap.repos[0];
   assert.equal(files['a.txt'].text, 'a1\n');
   assert.equal(files['big.txt'].text, null);
@@ -183,7 +184,7 @@ test('내용은 스냅숏 전체에서 4 MiB까지', () => {
   const n = MAX_TOTAL_BYTES / MAX_FILE_BYTES; // 꽉 차는 개수
   const name = (i) => `f${String(i).padStart(2, '0')}.txt`;
   for (let i = 0; i <= n; i++) put(r, name(i), 'x'.repeat(MAX_FILE_BYTES));
-  const { files } = takeBefore({ command: 'gen', cwd: r }).repos[0];
+  const { files } = takeBefore({ command: 'gen', cwd: r, trusted: [r] }).repos[0];
   for (let i = 0; i < n; i++) assert.equal(files[name(i)].text.length, MAX_FILE_BYTES, name(i));
   assert.equal(files[name(n)].text, null);
 });
@@ -192,7 +193,7 @@ test('worktree 카드: sed는 보이고 stash는 빠진다', () => {
   const r = repo();
   const wt = path.join(tmp(), 'wt');
   git(r, 'worktree', 'add', '-q', '-b', 'w', wt);
-  let snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: wt });
+  let snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: wt, trusted: [wt] });
   const [w] = snap.repos;
   assert.equal(w.root, wt);
   assert.equal(w.commonDir, path.join(r, '.git'));
@@ -200,17 +201,17 @@ test('worktree 카드: sed는 보이고 stash는 빠진다', () => {
   put(wt, 'a.txt', 'b\n');
   assert.deepEqual(post(snap), [ch(path.join(wt, 'a.txt'), 'a\n', 'b\n')]);
 
-  snap = takeBefore({ command: 'git stash', cwd: wt });
+  snap = takeBefore({ command: 'git stash', cwd: wt, trusted: [wt] });
   git(wt, 'stash', '-q');
   assert.equal(read(wt, 'a.txt'), 'a\n');
   assert.deepEqual(post(snap), []);
 
-  snap = takeBefore({ command: 'git stash pop', cwd: wt }); // logs/HEAD엔 흔적이 없다 → commonDir의 stash 기록으로 안다
+  snap = takeBefore({ command: 'git stash pop', cwd: wt, trusted: [wt] }); // logs/HEAD엔 흔적이 없다 → commonDir의 stash 기록으로 안다
   git(wt, 'stash', 'pop', '-q');
   assert.equal(read(wt, 'a.txt'), 'b\n');
   assert.deepEqual(post(snap), []);
 
-  snap = takeBefore({ command: 'git reset --hard', cwd: wt }); // 이 worktree의 logs/HEAD에만 남는다
+  snap = takeBefore({ command: 'git reset --hard', cwd: wt, trusted: [wt] }); // 이 worktree의 logs/HEAD에만 남는다
   git(wt, 'reset', '-q', '--hard');
   assert.equal(read(wt, 'a.txt'), 'a\n');
   assert.deepEqual(post(snap), []);
@@ -219,14 +220,14 @@ test('worktree 카드: sed는 보이고 stash는 빠진다', () => {
 test('cwd가 레포 하위 폴더면 git-dir·common-dir를 그 폴더 기준으로 푼다', () => {
   const r = repo();
   fs.mkdirSync(path.join(r, 'sub'));
-  const [x] = takeBefore({ command: 'ls', cwd: path.join(r, 'sub') }).repos; // 여기서 git은 common-dir를 '../.git'으로 준다
+  const [x] = takeBefore({ command: 'ls', cwd: path.join(r, 'sub'), trusted: [r] }).repos; // 여기서 git은 common-dir를 '../.git'으로 준다
   assert.deepEqual([x.root, x.gitDir, x.commonDir], [r, path.join(r, '.git'), path.join(r, '.git')]);
 });
 
 test('커밋이 없는 레포에서도 새 파일이 보인다', () => {
   const r = repo({ commit: false });
   put(r, 'u.txt', 'u1\n');
-  const snap = takeBefore({ command: 'printf x > n.txt', cwd: r });
+  const snap = takeBefore({ command: 'printf x > n.txt', cwd: r, trusted: [r] });
   assert.deepEqual(snap.repos.map((x) => [x.root, x.head]), [[r, null]]);
   put(r, 'n.txt', 'x'); put(r, 'u.txt', 'u22\n');
   assert.deepEqual(post(snap), [ch(path.join(r, 'n.txt'), '', 'x'), ch(path.join(r, 'u.txt'), 'u1\n', 'u22\n')]);
@@ -236,7 +237,7 @@ test('이름 바꾸기 항목이 있어도 다음 항목을 읽는다', () => {
   const r = repo();
   put(r, 'c.txt', 'c\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'c');
   git(r, 'mv', 'a.txt', 'b.txt'); put(r, 'c.txt', 'c1\n'); // status -z: 'R  b.txt\0a.txt\0 M c.txt\0'
-  const snap = takeBefore({ command: 'fmt', cwd: r });
+  const snap = takeBefore({ command: 'fmt', cwd: r, trusted: [r] });
   assert.deepEqual(Object.keys(snap.repos[0].files).sort(), ['b.txt', 'c.txt']);
   put(r, 'c.txt', 'c22\n');
   assert.deepEqual(post(snap), [ch(path.join(r, 'c.txt'), 'c1\n', 'c22\n')]);
@@ -249,7 +250,7 @@ test('없는 cwd·지워진 레포·git 없음·이상한 스냅숏에도 던지
     assert.deepEqual(changesAfter(bad), []);
   }
   const r = repo();
-  const snap = takeBefore({ command: 'x', cwd: r });
+  const snap = takeBefore({ command: 'x', cwd: r, trusted: [r] });
   fs.rmSync(r, { recursive: true, force: true });
   assert.deepEqual(post(snap), []);
 
@@ -257,8 +258,138 @@ test('없는 cwd·지워진 레포·git 없음·이상한 스냅숏에도 던지
   const old = process.env.PATH;
   process.env.PATH = '';
   try {
-    const s = takeBefore({ command: 'printf x > ./n.txt', cwd: d });
+    const s = takeBefore({ command: 'printf x > ./n.txt', cwd: d, trusted: [d] });
     put(d, 'n.txt', 'x');
     assert.deepEqual(post(s), [ch(path.join(d, 'n.txt'), '', 'x')]);
   } finally { process.env.PATH = old; }
+});
+
+// ── 고침 1회차: git 횟수, 믿음 규칙, 스냅숏 검사, CRLF, 작은 것들 ──
+const gitCalls = (spy) => spy.mock.calls.filter((c) => c.arguments[0] === 'git').map((c) => c.arguments[1]);
+const sub = (args) => args[3]; // ['--no-optional-locks', '-C', 폴더, 하위 명령, …]
+
+test('명령 전에 깨끗했던 파일 100개를 고쳐도 git은 status와 cat-file 한 번씩', (t) => {
+  const r = repo();
+  const names = Array.from({ length: 100 }, (_, i) => `f${String(i).padStart(3, '0')}.txt`);
+  for (const n of names) put(r, n, `${n}\n`);
+  git(r, 'add', '-A'); git(r, 'commit', '-qm', 'many');
+  const snap = takeBefore({ command: 'fmt', cwd: r, trusted: [r] });
+  for (const n of names) put(r, n, `${n} changed\n`);
+  const spy = t.mock.method(cp, 'execFileSync');
+  const changes = post(snap);
+  assert.deepEqual(gitCalls(spy).map(sub), ['status', 'cat-file']);
+  assert.deepEqual(changes, names.map((n) => ch(path.join(r, n), `${n}\n`, `${n} changed\n`)));
+});
+
+test('cat-file 한 번: 상한을 넘는 전은 null, 그 뒤 파일과 그때 없던 파일도 맞게 읽는다', () => {
+  const r = repo();
+  const big = 'x'.repeat(MAX_FILE_BYTES) + '\n';
+  put(r, 'big.txt', big); put(r, 'c.txt', 'c\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'big');
+  const snap = takeBefore({ command: 'fmt', cwd: r, trusted: [r] });
+  put(r, 'big.txt', big + 'y\n'); put(r, 'c.txt', 'c22\n'); put(r, 'n.txt', 'n\n');
+  assert.deepEqual(post(snap), [
+    ch(path.join(r, 'big.txt'), null, big + 'y\n'), ch(path.join(r, 'c.txt'), 'c\n', 'c22\n'), ch(path.join(r, 'n.txt'), '', 'n\n'),
+  ]);
+});
+
+test('믿지 않는 레포: git 없이 명령에 나온 파일만 본다', (t) => {
+  const r = repo();
+  put(r, 'c.txt', 'c\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'c');
+  for (const trusted of [undefined, [], [tmp()]]) { // 기본값, 빈 목록, 다른 워크스페이스
+    const spy = t.mock.method(cp, 'execFileSync');
+    const snap = takeBefore({ command: `sed -i '' s/a/b/ ./a.txt`, cwd: r, trusted });
+    put(r, 'a.txt', 'bb\n'); put(r, 'c.txt', 'c22\n'); // loose는 크기·시각으로 거르니 크기도 바꾼다. c.txt는 명령에 없다
+    const changes = post(snap);
+    assert.deepEqual(gitCalls(spy), [], String(trusted));
+    assert.deepEqual(snap.repos, []);
+    assert.deepEqual(changes, [ch(path.join(r, 'a.txt'), 'a\n', 'bb\n')]);
+    spy.mock.restore();
+    git(r, 'checkout', '-q', '--', '.');
+  }
+});
+
+test('믿는 워크스페이스 안에 따로 놓인 레포는 믿지 않는다', (t) => {
+  const w = repo();
+  const inner = path.join(w, 'sub');
+  fs.mkdirSync(inner);
+  git(inner, 'init', '-q');
+  fs.appendFileSync(path.join(inner, '.git', 'config'), '[user]\n\temail = a@example.com\n\tname = A\n[core]\n\tautocrlf = false\n');
+  put(inner, 's.txt', 's\n'); put(inner, 'u.txt', 'u\n'); git(inner, 'add', '-A'); git(inner, 'commit', '-qm', 'i');
+  const spy = t.mock.method(cp, 'execFileSync');
+  const snap = takeBefore({ command: `sed -i '' s/s/t/ ./sub/s.txt`, cwd: w, trusted: [w] });
+  put(inner, 's.txt', 'tt\n'); put(inner, 'u.txt', 'u22\n'); // u.txt는 명령에 없다
+  const changes = post(snap);
+  assert.deepEqual(snap.repos.map((x) => x.root), [w]);
+  assert.deepEqual(Object.keys(snap.loose), [path.join(inner, 's.txt')]);
+  // 안쪽 레포에서는 rev-parse(워크스페이스 안이라 허용)만, status·diff·cat-file은 없다
+  assert.deepEqual(gitCalls(spy).filter((a) => a[2] === inner).map(sub), ['rev-parse']);
+  assert.deepEqual(changes, [ch(path.join(inner, 's.txt'), 's\n', 'tt\n')]);
+});
+
+test('워크스페이스가 레포의 하위 폴더면 그 레포를 믿는다', () => {
+  const r = repo();
+  put(r, 'c.txt', 'c\n'); fs.mkdirSync(path.join(r, 'pkg')); put(r, 'pkg/p.txt', 'p\n');
+  git(r, 'add', '-A'); git(r, 'commit', '-qm', 'pkg');
+  const w = path.join(r, 'pkg');
+  const snap = takeBefore({ command: `sed -i '' s/a/b/ ../a.txt`, cwd: w, trusted: [w] });
+  assert.deepEqual(snap.repos.map((x) => x.root), [r]);
+  put(r, 'a.txt', 'b\n'); put(r, 'c.txt', 'c22\n'); // c.txt는 명령에 없지만 레포 status로 보인다
+  assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'b\n'), ch(path.join(r, 'c.txt'), 'c\n', 'c22\n')]);
+});
+
+test('고친 스냅숏: 옵션 같은 head는 git에 넘기지 않고, 레포 밖·상대 경로는 읽지 않는다', (t) => {
+  const r = repo();
+  const other = tmp();
+  const evil = path.join(other, 'evil.txt');
+  put(other, 'x.txt', 'x\n');
+  const snap = JSON.parse(JSON.stringify(takeBefore({ command: 'x', cwd: r, trusted: [r] })));
+  snap.repos[0].head = `--output=${evil}`;
+  const out = { exists: true, size: 0, mtimeMs: 0, text: 'before\n' }; // 검사가 없으면 바뀐 파일로 나온다
+  snap.repos[0].files[path.relative(r, path.join(other, 'x.txt')).split(path.sep).join('/')] = out; // '../…/x.txt'
+  snap.repos[0].files[path.join(other, 'x.txt')] = out; // 절대 경로
+  snap.loose['x.txt'] = out; // 상대 loose 경로
+  put(r, 'a.txt', 'b\n'); git(r, 'commit', '-qam', 'x'); // 커밋: 검사가 없으면 diff <head> HEAD가 돈다
+  put(r, 'n.txt', 'n\n');
+  const spy = t.mock.method(cp, 'execFileSync');
+  const changes = changesAfter(snap);
+  assert.equal(fs.existsSync(evil), false);
+  for (const args of gitCalls(spy)) assert.ok(args.slice(3).every((a) => !a.includes('--output')), args.join(' '));
+  assert.deepEqual(changes, [ch(path.join(r, 'n.txt'), '', 'n\n')]); // head 없음으로 본다
+});
+
+test('줄 끝만 CRLF로 바뀐 파일은 빠지고, 내용이 바뀌면 읽은 그대로 싣는다', () => {
+  const r = repo();
+  put(r, 'c.txt', 'c\n'); put(r, 'd.txt', 'd\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'cd');
+  put(r, 'd.txt', 'd1\n');
+  const snap = takeBefore({ command: 'fmt', cwd: r, trusted: [r] });
+  put(r, 'a.txt', 'a\r\n'); put(r, 'c.txt', 'c2\r\n'); put(r, 'd.txt', 'd1\r\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'c.txt'), 'c\n', 'c2\r\n')]);
+});
+
+test('__proto__라는 파일도 여느 파일과 같다', () => {
+  const r = repo();
+  put(r, '__proto__', 'p1\n');
+  const snap = takeBefore({ command: 'fmt', cwd: r, trusted: [r] });
+  assert.deepEqual(Object.keys(snap.repos[0].files), ['__proto__']);
+  put(r, '__proto__', 'p22\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, '__proto__'), 'p1\n', 'p22\n')]);
+});
+
+test('합계 상한(4 MiB)보다 큰 파일은 읽지 않고 빠진다', () => {
+  const r = repo();
+  const snap = takeBefore({ command: 'printf x > ./huge.txt', cwd: r, trusted: [r] });
+  put(r, 'huge.txt', 'x'.repeat(MAX_TOTAL_BYTES + 1)); put(r, 'n.txt', 'n\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'n.txt'), '', 'n\n')]);
+});
+
+test('git은 모두 GIT_NO_LAZY_FETCH=1로, 커밋 비교는 --no-renames로 부른다', (t) => {
+  const r = repo();
+  const spy = t.mock.method(cp, 'execFileSync');
+  const snap = takeBefore({ command: 'x', cwd: r, trusted: [r] });
+  put(r, 'a.txt', 'b\n'); git(r, 'commit', '-qam', 'x');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'b\n')]);
+  const calls = spy.mock.calls.filter((c) => c.arguments[0] === 'git');
+  assert.deepEqual(calls.map((c) => sub(c.arguments[1])), ['rev-parse', 'status', 'diff', 'status', 'cat-file']);
+  for (const c of calls) assert.equal(c.arguments[2].env.GIT_NO_LAZY_FETCH, '1');
+  assert.ok(calls[2].arguments[1].includes('--no-renames'));
 });
