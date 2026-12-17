@@ -25,4 +25,11 @@ function isOrcaAgent(env) {
 
 const inboxDir = (home) => path.join(home, 'inbox');
 
-module.exports = { orcaHome, useOrcaHome, isOrcaAgent, inboxDir };
+const bashDir = (home) => path.join(home, 'bash');
+
+/** Orca가 에이전트에 심어 준 식별자: 채팅은 세션 ID, 터미널은 칸 키. 없으면 null */
+function orcaIds(env) {
+  return { session: (env && env.ORCA_AGENT_SESSION_ID) || null, pane: (env && env.ORCA_PANE_KEY) || null };
+}
+
+module.exports = { orcaHome, useOrcaHome, isOrcaAgent, inboxDir, bashDir, orcaIds };

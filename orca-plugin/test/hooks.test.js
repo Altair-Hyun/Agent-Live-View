@@ -44,6 +44,17 @@ test('수정 훅: Orca 환경이고 워커 표시가 있으면 Orca inbox에 v1 
   } finally { stop(); }
 });
 
+test('수정 훅: 이벤트에 orca 식별자를 붙인다', async () => {
+  const home = tmp('alv-oh-'), proj = tmp('alv-proj-');
+  const file = path.join(proj, 'notes.txt');
+  fs.writeFileSync(file, 'hi world\n');
+  const stop = markAlive(home);
+  try {
+    const f = await writeEvent(editInput(file, proj), { env: { ...ORCA, ORCA_AGENT_SESSION_ID: 'S1' }, home });
+    assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')).orca, { session: 'S1', pane: null });
+  } finally { stop(); }
+});
+
 test('수정 훅: Orca 환경이 아니면(VS Code 터미널) 아무것도 쓰지 않는다', async () => {
   const home = tmp('alv-oh-'), proj = tmp('alv-proj-');
   const file = path.join(proj, 'notes.txt');
