@@ -19,7 +19,7 @@
 - 값: 관련 레포 최대 **6**, 내용 파일당 **256 KiB**·합계 **4 MiB**, 타이핑 기준 **5개**(6개 이상이면 결과만), `orca agent list` 재조회 간격 **3초**, 남은 스냅숏 **10분**, Bash 훅 시간 제한 **10초**, 훅이 더하는 시간 목표 **0.3초**(macOS, 보통 레포).
 - 문구 그대로: 상태 줄 `${label} · Bash 한 번에 파일 ${count}개 → 결과만 보여 줌`, 배너 `Bash 수정도 보려면 훅을 다시 등록해 주세요` + 버튼 `다시 등록`.
 - 사용자 프로젝트 이름을 코드·테스트·문서에 쓰지 않는다(A/B, ws1/ws2로).
-- **커밋은 사용자가 요청할 때만.** 각 Task는 테스트 통과 확인으로 끝난다.
+- **커밋은 작업 브랜치 `orca-card-bash-edits`(작업 폴더 `.worktrees/orca-card-bash-edits`)에서만** 한다(사용자 동의 2026-12-18). main에 합치는 것은 끝난 뒤 사용자에게 묻는다. 각 Task는 테스트 통과 뒤 커밋으로 끝난다(커밋 메시지는 영어 명령형 한 줄 + 본문, 기존 꼴).
 - 테스트: `node --test "orca-plugin/test/*.test.js"`. 워커 연결은 `orca plugin test orca-plugin`(Orca CLI: `/Applications/Orca.app/Contents/Resources/bin/orca`).
 - Windows: 경로는 `path`로만 잇는다. 같은 코드가 CI(windows-latest)에서 통과해야 한다. 손 확인은 macOS.
 
@@ -372,7 +372,7 @@ test('batchNote: 묶음의 첫 파일에만 문구', () => {
 - [ ] **Step 1: 속도** — `node orca-plugin/scripts/time-bash-hook.js .` → 중앙값 ≤ 300ms. 넘으면 무엇이 느린지(git 호출 수, Node 시작) 재서 고친 뒤 다시 잰다.
 - [ ] **Step 2: 문서** — `08-orca-plugin.md`: 카드 연결 순서(Orca 카드 → cwd → 파일), Bash 수정(5개/6개 규칙, git 명령 제외, 다시 등록 배너), 한계(명령 시간 안의 다른 저장도 섞임, git 명령과 섞인 명령은 그 레포가 빠짐, 동시 실행 Bash는 한쪽에만, Codex 셸·NotebookEdit·`run_in_background`는 아직). HANDOFF: Windows Bash 훅 손 확인, Codex 셸 수정, 터미널 `ORCA_PANE_KEY` 확인 결과.
 - [ ] **Step 3: 전체 확인** — `node --test "orca-plugin/test/*.test.js"`, `node --test "agent-live-view/test/*.test.js"`, `node orca-plugin/scripts/sync-shared.js --check`, `orca plugin test orca-plugin` 모두 PASS.
-- [ ] **Step 4: 실제 Orca(macOS)** — 플러그인이 다시 뜬 뒤:
+- [ ] **Step 4: 실제 Orca(macOS)** — *구현 서브에이전트는 하지 않는다.* 지금 쓰는 플러그인을 바꾸는 일이라 컨트롤러가 마지막 검토 뒤 사용자 동의를 받고 한다. 플러그인이 다시 뜬 뒤:
   1. 패널에 "Bash 수정도 보려면…" 배너가 뜨고 [다시 등록]을 누르면 사라진다.
   2. 새 Claude 채팅(카드 A)에서 B 레포 파일을 `sed -i`로 고치게 한다 → A의 사이드 창에 타이핑 재생, B 카드에는 안 뜸.
   3. 같은 채팅에서 파일 6개 이상을 한 명령으로 고치게 한다 → 결과만, 첫 파일 탭이 앞, 상태 줄 문구.
