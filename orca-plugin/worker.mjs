@@ -14,6 +14,7 @@ const { useOrcaHome, inboxDir } = require('./lib/home.js');
 const hooks = require('./lib/orca-hooks.js');
 const { findOrca, createCli } = require('./lib/orca-cli.js');
 const { createBrowser } = require('./lib/browser.js');
+const { createAgentCards } = require('./lib/agent-cards.js');
 const { createPipeline, webMarks } = require('./lib/pipeline.js');
 const { pickWorkspace, matchFocus } = require('./lib/workspaces.js');
 const { createProxies } = require('./lib/proxies.js');
@@ -87,6 +88,9 @@ export default function activate(orca) {
   const bin = findOrca();
   const cli = bin ? createCli({ bin }) : null;
   if (!cli) log('orca 명령을 찾지 못함: 브라우저 칸은 주소 복사 안내로 대신하고, 패널은 자동으로 꺼내지 않음');
+  // 에이전트의 Orca 세션·칸 → 그 에이전트가 도는 카드의 워크스페이스
+  const cards = createAgentCards({ list: () => (cli ? cli.agentList() : Promise.resolve([])) });
+  const agentWorkspace = async (ids) => { const p = await cards.cardPath(ids); return p ? workspaceFor(p) : null; };
   const proxies = createProxies({ createProxy, overlaySource: () => fs.readFileSync(path.join(DIR, 'shared', 'media', 'overlay.js'), 'utf8'), log });
   st.proxies = proxies;
   const browser = createBrowser({ cli, storage: { get: (k) => orca.storage.get(k), set: (k, v) => orca.storage.set(k, v) }, log });
@@ -113,6 +117,7 @@ export default function activate(orca) {
     },
     focused: () => st.focused,
     workspaceFor,
+    agentWorkspace,
     proxies,
     browser,
     openPanel,

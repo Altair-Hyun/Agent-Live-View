@@ -41,6 +41,7 @@ function normalizeEvent(ev) {
  * @param {{
  *   home: string, settings: () => object, post: (event: string, payload: object) => void,
  *   focused: () => string|null, workspaceFor: (root: string) => Promise<string|null>,
+ *   agentWorkspace?: (ids: { session: string|null, pane: string|null }) => Promise<string|null>,
  *   proxies: { ensure(origin: string, root: string): Promise<{origin: string, viewers: number}>, broadcast(root: string, ev: object): void },
  *   browser: { ensure(a: object): Promise<{action: string, url: string|null}> },
  *   openPanel: () => Promise<void>, log?: (s: string) => void, now?: () => number,
@@ -128,7 +129,12 @@ function createPipeline(deps) {
     const rel = relOf(root, change.file);
     // 워크스페이스: 에이전트가 도는 곳(세션 폴더)을 담는 Orca 워크스페이스. 사용자는 그 채팅을 보고 있으므로
     // 다른 워크스페이스의 파일을 고쳐도 거기서 재생한다. 세션 폴더가 워크스페이스가 아니면 이 파일을 담는 워크스페이스(없으면 null)
-    const workspaceId = (ev.cwd ? await deps.workspaceFor(ev.cwd) : null) ?? await deps.workspaceFor(change.file);
+    // 가장 먼저 Orca가 알려 주는 카드(에이전트의 세션·칸 → 카드): 세션 폴더나 파일이 다른 카드에 있어도 맞는다
+    let workspaceId = null;
+    if (deps.agentWorkspace && ev.orca && typeof ev.orca === 'object') {
+      try { workspaceId = (await deps.agentWorkspace(ev.orca)) ?? null; } catch (e) { log(`카드 찾기 실패: ${e && e.message}`); }
+    }
+    workspaceId = workspaceId ?? (ev.cwd ? await deps.workspaceFor(ev.cwd) : null) ?? await deps.workspaceFor(change.file);
     const sid = ev.session && ev.session.id;
     if (sid) { if (!rootsBySession.has(sid)) rootsBySession.set(sid, new Set()); rootsBySession.get(sid).add(root); }
     const { ops } = change;
