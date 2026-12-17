@@ -326,15 +326,78 @@ test('믿는 워크스페이스 안에 따로 놓인 레포는 믿지 않는다'
   assert.deepEqual(changes, [ch(path.join(inner, 's.txt'), 's\n', 'tt\n')]);
 });
 
-test('워크스페이스가 레포의 하위 폴더면 그 레포를 믿는다', () => {
+/** 레포 r 안에 폴더 pkg(파일 p.txt)와 최상위 c.txt를 커밋해 둔다 */
+function repoWithPkg() {
   const r = repo();
   put(r, 'c.txt', 'c\n'); fs.mkdirSync(path.join(r, 'pkg')); put(r, 'pkg/p.txt', 'p\n');
   git(r, 'add', '-A'); git(r, 'commit', '-qm', 'pkg');
+  return r;
+}
+
+test('워크스페이스가 레포의 하위 폴더면 그 폴더만 git으로 보고, 밖은 명령에 나온 파일만', (t) => {
+  const r = repoWithPkg();
   const w = path.join(r, 'pkg');
+  const spy = t.mock.method(cp, 'execFileSync');
   const snap = takeBefore({ command: `sed -i '' s/a/b/ ../a.txt`, cwd: w, trusted: [w] });
-  assert.deepEqual(snap.repos.map((x) => x.root), [r]);
-  put(r, 'a.txt', 'b\n'); put(r, 'c.txt', 'c22\n'); // c.txt는 명령에 없지만 레포 status로 보인다
-  assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'b\n'), ch(path.join(r, 'c.txt'), 'c\n', 'c22\n')]);
+  assert.deepEqual(snap.repos.map((x) => [x.root, x.scope]), [[r, ['pkg']]]);
+  assert.deepEqual(Object.keys(snap.loose), [path.join(r, 'a.txt')]); // 범위 밖이라 직접 본다
+  put(r, 'pkg/p.txt', 'p22\n'); put(r, 'a.txt', 'bb\n'); put(r, 'c.txt', 'c22\n'); // c.txt: 범위 밖, 명령에 없다
+  assert.deepEqual(post(snap), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n'), ch(path.join(r, 'a.txt'), 'a\n', 'bb\n')]);
+  const statuses = gitCalls(spy).filter((a) => sub(a) === 'status');
+  assert.equal(statuses.length, 2);
+  for (const args of statuses) assert.deepEqual(args.slice(-2), ['--', ':(literal)pkg']);
+});
+
+test('범위가 있으면 커밋 비교(diff)에도 그 범위만 준다', (t) => {
+  const r = repoWithPkg();
+  const w = path.join(r, 'pkg');
+  const snap = takeBefore({ command: 'git commit -qam x', cwd: w, trusted: [w] });
+  put(r, 'pkg/p.txt', 'p22\n'); put(r, 'c.txt', 'c22\n'); git(r, 'commit', '-qam', 'x');
+  const spy = t.mock.method(cp, 'execFileSync');
+  assert.deepEqual(post(snap), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n')]);
+  const [diff] = gitCalls(spy).filter((a) => sub(a) === 'diff');
+  assert.deepEqual(diff.slice(-2), ['--', ':(literal)pkg']);
+});
+
+test('워크스페이스 하나가 레포 최상위면 레포 전체를 본다', () => {
+  const r = repoWithPkg();
+  const w = path.join(r, 'pkg');
+  const snap = takeBefore({ command: 'fmt', cwd: w, trusted: [w, r] });
+  assert.equal(snap.repos[0].scope, null);
+  put(r, 'c.txt', 'c22\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'c.txt'), 'c\n', 'c22\n')]);
+});
+
+test('범위 폴더 이름의 [ ]는 글롭이 아니라 글자 그대로 맞춘다', () => {
+  const r = repo();
+  const w = path.join(r, 'w[1]');
+  fs.mkdirSync(w); put(r, 'w[1]/t.txt', 't\n'); put(r, 'w1', 'f\n'); // 글롭 w[1]이면 최상위 파일 w1도 걸린다
+  git(r, 'add', '-A'); git(r, 'commit', '-qm', 'w');
+  put(r, 'w[1]/t.txt', 't1\n'); put(r, 'w1', 'f1\n'); // 둘 다 명령 전에 고쳐져 있다
+  const snap = takeBefore({ command: 'fmt', cwd: w, trusted: [w] });
+  assert.deepEqual(snap.repos[0].scope, ['w[1]']);
+  assert.deepEqual(Object.keys(snap.repos[0].files), ['w[1]/t.txt']);
+  put(r, 'w[1]/t.txt', 't22\n'); put(r, 'w1', 'f22\n');
+  assert.deepEqual(post(snap), [ch(path.join(w, 't.txt'), 't1\n', 't22\n')]);
+});
+
+test('고친 범위(..·.·글자 아님·빈 목록)면 그 레포는 git 없이 건너뛴다', (t) => {
+  const r = repoWithPkg();
+  const w = path.join(r, 'pkg');
+  const base = JSON.stringify(takeBefore({ command: 'fmt', cwd: w, trusted: [w] }));
+  put(r, 'pkg/p.txt', 'p22\n'); put(r, 'c.txt', 'c22\n');
+  assert.deepEqual(changesAfter(JSON.parse(base)), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n')]); // 고치지 않은 스냅숏
+  const outside = JSON.parse(base); // 범위 밖 후보를 끼워 넣어도 빠진다
+  outside.repos[0].files['c.txt'] = { exists: true, size: 0, mtimeMs: 0, text: 'old\n' };
+  assert.deepEqual(changesAfter(outside), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n')]);
+  for (const scope of [['pkg', '..'], ['../x'], ['.'], ['pkg/./x'], [5], [], 'pkg', undefined]) {
+    const snap = JSON.parse(base);
+    snap.repos[0].scope = scope;
+    const spy = t.mock.method(cp, 'execFileSync');
+    assert.deepEqual(changesAfter(snap), [], JSON.stringify(scope));
+    assert.deepEqual(gitCalls(spy), [], JSON.stringify(scope));
+    spy.mock.restore();
+  }
 });
 
 test('고친 스냅숏: 옵션 같은 head는 git에 넘기지 않고, 레포 밖·상대 경로는 읽지 않는다', (t) => {
