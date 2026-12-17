@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
-const { orcaHome, useOrcaHome, isOrcaAgent, inboxDir } = require('../lib/home');
+const { orcaHome, useOrcaHome, isOrcaAgent, inboxDir, orcaIds, bashDir } = require('../lib/home');
 
 test('기본 Orca 홈은 ~/.claude/orca-live-view', () => {
   assert.equal(orcaHome({}, '/u'), path.join('/u', '.claude', 'orca-live-view'));
@@ -32,4 +32,13 @@ test('Orca 에이전트 판별: Orca 채팅·터미널은 참, VS Code 터미널
 
 test('inboxDir는 홈 아래 inbox', () => {
   assert.equal(inboxDir('/t/h'), path.join('/t/h', 'inbox'));
+});
+
+test('orcaIds: 채팅 세션 ID와 칸 키를 읽고, 없으면 null', () => {
+  assert.deepEqual(orcaIds({ ORCA_AGENT_SESSION_ID: 'S1', ORCA_PANE_KEY: 'P1' }), { session: 'S1', pane: 'P1' });
+  assert.deepEqual(orcaIds({}), { session: null, pane: null });
+});
+
+test('bashDir는 홈 아래 bash', () => {
+  assert.equal(bashDir('/t/h'), path.join('/t/h', 'bash'));
 });

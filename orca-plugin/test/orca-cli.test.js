@@ -86,3 +86,13 @@ test('tabList는 browserPageId·url을 {page, url}로 바꿔 준다', async () =
   assert.deepEqual(await cli.tabList('/r'), [{ page: 'p1', url: 'http://127.0.0.1:5/' }, { page: 'p2', url: 'https://example.com/' }]);
   assert.deepEqual(f.calls[0][1], ['tab', 'list', '--worktree', 'path:/r', '--json']);
 });
+
+test('agentList: agent list --json의 agents, 실패·모양이 다르면 []', async () => {
+  const ok = fakeRun({ code: 0, stdout: '{"ok":true,"result":{"agents":[{"a":1}]}}' });
+  assert.deepEqual(await createCli({ bin: '/o', run: ok.run }).agentList(), [{ a: 1 }]);
+  assert.deepEqual(ok.calls[0][1], ['agent', 'list', '--json']);
+  const fail = fakeRun({ code: 1, stdout: '' });
+  assert.deepEqual(await createCli({ bin: '/o', run: fail.run }).agentList(), []);
+  const odd = fakeRun({ code: 0, stdout: '{"ok":true,"result":{}}' });
+  assert.deepEqual(await createCli({ bin: '/o', run: odd.run }).agentList(), []);
+});

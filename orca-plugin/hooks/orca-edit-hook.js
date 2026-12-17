@@ -19,12 +19,13 @@ const eventName = (ts) => `${String(ts).padStart(13, '0')}-${process.pid}-${Math
 /** 훅 입력 → Orca 전달 폴더에 이벤트를 쓰고 그 경로를 돌려준다. 쓰지 않으면 null */
 async function writeEvent(input, { env = process.env, home } = {}) {
   if (!mods) return null;
-  const { orcaHome, isOrcaAgent, inboxDir, buildEvent, extensionRunning, writeJsonAtomic } = mods;
+  const { orcaHome, isOrcaAgent, inboxDir, orcaIds, buildEvent, extensionRunning, writeJsonAtomic } = mods;
   if (env.AGENT_LIVE_VIEW_DISABLE || !isOrcaAgent(env)) return null;
   const dir = home || orcaHome(env);
   if (!extensionRunning(dir)) return null; // 읽어 갈 워커가 없다(꺼짐·제거됨)
   const ev = await buildEvent(input, env);
   if (!ev) return null;
+  ev.orca = orcaIds(env); // 워커가 이 편집이 어느 카드(워크스페이스)의 것인지 찾는 데 쓴다
   const f = path.join(inboxDir(dir), eventName(ev.ts));
   writeJsonAtomic(f, ev); // 임시 이름으로 쓴 뒤 옮김(700/600)
   return f;
@@ -40,4 +41,4 @@ if (require.main === module) {
   main().catch(() => {}).finally(() => process.exit(0));
 }
 
-module.exports = { writeEvent };
+module.exports = { writeEvent, eventName };

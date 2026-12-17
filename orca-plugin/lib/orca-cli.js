@@ -34,7 +34,7 @@ function defaultRun(bin, args) {
   });
 }
 
-/** @returns {{ tabList(root): Promise<{page:string,url:string}[]>, tabCreate(url, root): Promise<boolean>, goto(page, url): Promise<boolean>, openPanel(pluginKey, panelId): Promise<boolean> }} */
+/** @returns {{ tabList(root): Promise<{page:string,url:string}[]>, tabCreate(url, root): Promise<boolean>, goto(page, url): Promise<boolean>, openPanel(pluginKey, panelId): Promise<boolean>, agentList(): Promise<object[]> }} */
 function createCli({ bin, run = defaultRun }) {
   /** --json 결과의 result, 실패면 null */
   async function call(args) {
@@ -54,6 +54,10 @@ function createCli({ bin, run = defaultRun }) {
     },
     async goto(page, url) {
       return !!(await call(['goto', '--page', page, '--url', url]));
+    },
+    async agentList() {
+      const res = await call(['agent', 'list']);
+      return res && Array.isArray(res.agents) ? res.agents : [];
     },
     async openPanel(pluginKey, panelId) {
       return !!(await call(['plugin', 'open', pluginKey, '--panel', panelId]));
