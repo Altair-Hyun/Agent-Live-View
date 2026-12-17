@@ -186,13 +186,16 @@ test('classifyReflog: 커밋만 있으면 commit, 다른 git 명령이 하나라
 - Consumes: Task 3의 `pathsInCommand`, `classifyReflog`.
 - Produces:
   - 상수 `MAX_REPOS = 6`, `MAX_FILE_BYTES = 256 * 1024`, `MAX_TOTAL_BYTES = 4 * 1024 * 1024`.
-  - `takeBefore({ command, cwd, at = Date.now(), homedir, platform }) → Snapshot`
+  - `takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted = [] }) → Snapshot` — `trusted`: Orca 워크스페이스 실제 경로들(스펙 5장 "믿을 수 있는 레포에서만 git을 돌린다")
   - `changesAfter(snap) → { file: string, before: string|null, after: string }[]` — 레포 순서대로, 레포 안에서는 상대 경로 순, 그다음 loose.
   - 타입: `Snapshot = { v: 1, at, cwd, repos: RepoSnap[], loose: { [abs]: FileSnap } }`, `RepoSnap = { root, gitDir, commonDir, head: string|null, files: { [rel]: FileSnap }, logs: { head: number, stash: number } }`(로그 크기, 없으면 -1), `FileSnap = { exists: boolean, size?: number, mtimeMs?: number, text: string|null }`.
 
 정해 둔 규칙(나머지는 스펙 5장 "흐름"):
+- 믿음 규칙(2026-12-18 보안 결정): 폴더 D가 `trusted`의 어떤 W 안(같음 포함)에 있을 때만 D에서 `git rev-parse`를 부른다. 찾은 최상위 R은 어떤 W가 R과 같거나 R 안에 있을 때만 믿는다. 믿지 않는 곳의 경로는 git 없이 loose로만 본다(파일일 때).
 - 관련 레포: cwd의 git 최상위가 먼저, 그다음 `pathsInCommand` 경로의 최상위. 경로가 폴더면 그 폴더, 아니면 부모 폴더가 있을 때 그 부모. 둘 다 없으면 버린다. 이미 찾은 레포 안의 경로는 git을 다시 부르지 않는다. 6개까지.
-- 레포를 못 찾은 경로 중 폴더가 아닌 것만 `loose`에 넣는다(없는 파일이면 `exists: false`).
+- 레포를 못 찾았거나 믿지 않는 레포의 경로 중 폴더가 아닌 것만 `loose`에 넣는다(없는 파일이면 `exists: false`).
+- `changesAfter`는 스냅숏을 다시 검사한다: `head`는 `/^[0-9a-f]{40,64}$/`일 때만 쓰고, `rel`은 상대 경로이고 `..` 조각이 없을 때만, loose 경로는 절대 경로일 때만 쓴다.
+- 훅 안의 "전 = 후" 비교는 CRLF를 LF로 맞춘 뒤 한다(Windows autocrlf: `git show`는 LF, 파일은 CRLF). 이벤트에 싣는 내용은 바꾸지 않는다(워커가 맞춤).
 - 레포마다 Pre: 최상위·git-dir·common-dir(최상위 기준 절대 경로)과 HEAD. HEAD가 없어도 앞의 셋은 얻어야 한다. `status --porcelain=v1 -z --untracked-files=all`에서 X나 Y가 `R`/`C`인 항목은 다음 NUL 칸(옛 이름)을 건너뛴다. 목록의 파일마다 `FileSnap`(내용은 상한 안에서만, 넘으면 `text: null`).
 - 레포마다 Post: stash 로그 크기가 바뀌었거나 HEAD 로그가 줄었으면 그 레포는 건너뛴다. HEAD 로그가 늘었으면 늘어난 바이트를 `classifyReflog`에 넘겨 `'other'`면 건너뛴다. `'commit'`이고 Pre의 HEAD가 있으면 `git diff --name-only -z <전 HEAD> HEAD`를 후보에 더한다.
 - 후보마다: 지금 파일이 아니면(지워짐) 빼고, Pre `FileSnap`과 크기·수정 시각이 같으면 뺀다. 전 = Pre의 `text`(목록에 있었으면, 상한을 넘었으면 null), 아니면 `git show <전 HEAD>:<rel>`(실패·HEAD 없음이면 `''`). 전이나 후에 NUL이 있으면 빼고, 전 = 후면 뺀다.
@@ -233,6 +236,7 @@ test('이름 바꾸기 항목이 있어도 다음 항목을 읽는다', () => { 
 **Files:**
 - Create: `orca-plugin/hooks/orca-bash-hook.js`
 - Modify: `orca-plugin/lib/orca-hooks.js` (`HOOK_FILES`에 `'hooks/orca-bash-hook.js'`, `'lib/bash-edits.js'`, `'lib/home.js'`는 이미 있음)
+- Modify: `orca-plugin/worker.mjs` (`workspaces.json` 쓰기)
 - Test: `orca-plugin/test/hooks.test.js`
 
 **Interfaces:**
@@ -240,7 +244,8 @@ test('이름 바꾸기 항목이 있어도 다음 항목을 읽는다', () => { 
 - Produces: `handle(input, { env = process.env, home, now = Date.now } = {}) → Promise<string[]>` — 쓴 파일 경로(Pre: 스냅숏 하나, Post: 이벤트들, 그 밖: `[]`).
   - 아무것도 안 하는 경우: `env.AGENT_LIVE_VIEW_DISABLE`, `!isOrcaAgent(env)`, `!extensionRunning(home)`, `tool_name !== 'Bash'`.
   - id = `tool_use_id`, 없으면 `sha1(session_id + '\0' + command)`의 앞 16자. 파일 이름은 `[^A-Za-z0-9_-]`를 `_`로 바꾼 `<id>.json`(`bashDir(home)` 안).
-  - `PreToolUse`: 10분 넘은 `bash/*.json`을 지우고, `takeBefore` 결과를 쓴다(700/600, `writeJsonAtomic`).
+  - `PreToolUse`: 10분 넘은 `bash/*.json`을 지우고, `takeBefore` 결과를 쓴다(700/600, `writeJsonAtomic`). `trusted`는 `<home>/workspaces.json`의 `paths`(없거나 깨졌으면 `[]`).
+  - 워커(`worker.mjs`): `workspaces()`가 목록을 새로 읽을 때마다 `<home>/workspaces.json`에 `{ v: 1, paths: [실제 경로…] }`를 `writeJsonAtomic`으로 쓴다. 켜질 때도 한 번 읽어 쓴다.
   - `PostToolUse`·`PostToolUseFailure`: 스냅숏을 읽고 지운다(없으면 `[]`). `changesAfter` 결과 i번째마다 이벤트:
     `{ v: 1, agent: 'Claude Code', subagent: input.agent_type || null, session: { id: input.session_id || null, transcript: input.transcript_path || null }, tool: 'Write', cwd: input.cwd, file, edits: null, original: before, patch: null, snapshots: { [file]: after }, preview_url, ts: now() + i, bash: { id, command: command.slice(0, 1000), count, index: i }, orca: orcaIds(env) }`.
   - `preview_url`: 바뀐 파일 중 첫 화면 파일(`UI_FILE_RE`)이 있으면 `env.AGENT_LIVE_VIEW_PREVIEW_URL` 또는 `findDevServer(projectRoot(dirname(그 파일)))`. 그 명령의 이벤트 모두에 같은 값.
@@ -264,8 +269,11 @@ test('Bash 훅: 워커 표시가 없거나 Orca가 아니면 Pre도 쓰지 않�
 test('Bash 훅: 10분 넘은 스냅숏은 다음 Pre가 지운다', async () => {});
 test('Bash 훅: 파일 셋이면 ts가 index만큼 늘고 count는 3', async () => {});
 test('Bash 훅 스크립트: 깨진 stdin이어도 출력 없이 exit 0', () => { /* run('orca-bash-hook.js', '{bad', ORCA) → status 0, stdout·stderr '' */ });
+test('Bash 훅: workspaces.json에 없는 레포는 git을 부르지 않고, 명령에 직접 나온 파일만 본다', async () => {
+  // workspaces.json 없음 → 레포의 a.txt를 `sed -i … a.txt`(이름이 나옴)로 고치면 잡히고, 이름이 안 나온 b.txt 수정은 안 잡힘
+});
 ```
-기존 `복사한 훅 폴더(installHookFiles)에서…` 테스트에 Bash 훅 Pre/Post 한 번을 더한다.
+기존 `복사한 훅 폴더(installHookFiles)에서…` 테스트에 Bash 훅 Pre/Post 한 번을 더한다. `orca/worker.test.ts`에 "켜지면 workspaces.json에 워크스페이스 실제 경로를 쓴다"를 더한다.
 
 - [ ] **Step 2: 실패 확인** — `node --test orca-plugin/test/hooks.test.js` → 새 테스트 FAIL.
 - [ ] **Step 3: 구현**
