@@ -44,7 +44,7 @@ function setup(over = {}) {
 }
 
 /** 파일을 쓰고(수정 후 내용), 그 수정의 이벤트를 전달 폴더에 넣는다 */
-async function drop(home, { file, after, old, neu, ts = Date.now(), agent, subagent, preview = null, tool = 'Edit', cwd = path.dirname(file) }) {
+async function drop(home, { file, after, old, neu, ts = Date.now(), agent, subagent, preview = null, tool = 'Edit', cwd = path.dirname(file), orca }) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, after);
   const input = { tool_name: tool, cwd, session_id: 'sess-1', tool_input: { file_path: file, old_string: old, new_string: neu } };
@@ -52,6 +52,7 @@ async function drop(home, { file, after, old, neu, ts = Date.now(), agent, subag
   Object.assign(ev, { ts, preview_url: preview });
   if (agent) ev.agent = agent;
   if (subagent) ev.subagent = subagent;
+  if (orca) ev.orca = orca;
   writeJsonAtomic(path.join(home, 'inbox', `${String(ts).padStart(13, '0')}-1-${Math.floor(Math.random() * 1e6)}.json`), ev);
   return ev;
 }
@@ -415,4 +416,36 @@ test('파일 경로가 링크(심볼릭 링크·Windows 8.3 짧은 이름)로 �
   assert.equal(plays(rec)[0].rel, 'notes.txt');
   assert.equal(plays(rec)[0].root, root);
   assert.equal(loadMarks(root, home).length, 1);
+});
+
+test('Orca가 알려 준 카드가 cwd보다 먼저다', async () => {
+  const { home, root, rec, p } = setup({ workspaceFor: () => 'ws2', deps: { agentWorkspace: async (o) => (o.session === 'S1' ? 'ws1' : null) } });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b', cwd: root, orca: { session: 'S1', pane: null } });
+  await p.scan();
+  assert.equal(plays(rec)[0].workspaceId, 'ws1');
+});
+
+test('Orca 카드를 못 찾으면 cwd → 파일 순서', async () => {
+  const seen = [];
+  const { home, root, rec, p } = setup({ workspaceFor: () => 'ws2', deps: { agentWorkspace: async (o) => { seen.push(o); return null; } } });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b', cwd: root, orca: { session: 'S9', pane: null } });
+  await p.scan();
+  assert.deepEqual(seen, [{ session: 'S9', pane: null }]);
+  assert.equal(plays(rec)[0].workspaceId, 'ws2');
+});
+
+test('agentWorkspace가 던져도 cwd → 파일 순서로 이어 간다', async () => {
+  const { home, root, rec, p } = setup({ workspaceFor: () => 'ws2', deps: { agentWorkspace: async () => { throw new Error('boom'); } } });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b', cwd: root, orca: { session: 'S1', pane: null } });
+  await p.scan();
+  assert.equal(plays(rec)[0].workspaceId, 'ws2');
+});
+
+test('이벤트에 orca가 없으면 agentWorkspace를 부르지 않는다', async () => {
+  let calls = 0;
+  const { home, root, rec, p } = setup({ workspaceFor: () => 'ws2', deps: { agentWorkspace: async () => { calls++; return 'ws1'; } } });
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b', cwd: root });
+  await p.scan();
+  assert.equal(calls, 0);
+  assert.equal(plays(rec)[0].workspaceId, 'ws2');
 });

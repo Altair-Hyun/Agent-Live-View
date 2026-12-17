@@ -25,7 +25,7 @@ const fakeOrca = path.join(fakeDir, 'orca');
 fs.writeFileSync(fakeOrca, `#!/usr/bin/env node
 const a = process.argv.slice(2);
 require('fs').appendFileSync(${JSON.stringify(fakeLog)}, JSON.stringify(a) + '\\n');
-const result = a[0] === 'tab' && a[1] === 'list' ? { tabs: [] } : a[0] === 'tab' && a[1] === 'create' ? { browserPageId: 'p1' } : {};
+const result = a[0] === 'tab' && a[1] === 'list' ? { tabs: [] } : a[0] === 'tab' && a[1] === 'create' ? { browserPageId: 'p1' } : a[0] === 'agent' && a[1] === 'list' ? { agents: JSON.parse(process.env.ALV_FAKE_AGENTS || '[]') } : {};
 process.stdout.write(JSON.stringify({ ok: true, result }));
 `, { mode: 0o755 });
 process.env.ORCA_CLI_COMMAND = fakeOrca;
@@ -114,4 +114,23 @@ test('수정 이벤트 하나 → 패널 재생·번호 저장·패널 꺼내기
     assert.equal(hello.focused, repo);
     assert.deepEqual(hello.plays.map((p) => [p.rel, p.typing]), [['src/App.jsx', false]]);
   } finally { await w.deactivate(); dev.close(); }
+});
+
+test('Orca 세션의 카드(A)에 붙는다: 파일·cwd가 B여도', async () => {
+  const mk = () => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-card-'))); execFileSync('git', ['init', '-q', d]); return d; };
+  const A = mk();
+  const B = mk();
+  const row = (id: string, p: string) => ({ id, kind: 'folder', name: id, project: null, projectId: null, path: p, branch: 'main', hostId: 'local' });
+  process.env.ALV_FAKE_AGENTS = JSON.stringify([{ orcaSessionId: 'S-A', worktreeId: `r::${A}` }]);
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [row('wa', A), row('wb', B)], truncated: false } }, settings: {} });
+  const w = await mountWorker(worker, { host });
+  try {
+    const file = path.join(B, 'x.txt');
+    fs.writeFileSync(file, 'new\n');
+    const ev = await buildEvent({ tool_name: 'Edit', cwd: B, session_id: 's-card', tool_input: { file_path: file, old_string: 'old', new_string: 'new' } }, {});
+    ev.orca = { session: 'S-A', pane: null };
+    writeJsonAtomic(path.join(home, 'inbox', `${String(ev.ts).padStart(13, '0')}-1-2.json`), ev);
+    const play = await until(() => w.posts.find((p) => p.event === 'replay.play' && (p.payload as { rel: string }).rel === 'x.txt'));
+    assert.equal((play.payload as { workspaceId: string }).workspaceId, fs.realpathSync(A));
+  } finally { delete process.env.ALV_FAKE_AGENTS; await w.deactivate(); }
 });
