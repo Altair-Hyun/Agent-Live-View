@@ -175,6 +175,9 @@ function logSizes(repo) {
   return { head: size(path.join(repo.gitDir, 'logs', 'HEAD')), stash: size(path.join(repo.commonDir, 'logs', 'refs', 'stash')) };
 }
 
+/** 범위가 있으면 git에 줄 pathspec. :(literal)이라 폴더 이름의 * [ ? 를 글롭으로 읽지 않는다 */
+const pathspecs = (scope) => (scope ? ['--', ...scope.map((s) => `:(literal)${s}`)] : []);
+
 /** status --porcelain=v1 -z: 'XY 경로\0'. X나 Y가 R·C면 다음 칸은 옛 이름이라 건너뛴다 */
 function statusPaths(out) {
   const parts = out.split('\0');
@@ -208,8 +211,9 @@ function fileSnap(abs, budget) {
 /**
  * 명령 직전 스냅숏(JSON으로 다른 프로세스에 넘긴다). trusted: Orca 워크스페이스 실제 경로들.
  * 관련 레포: cwd의 레포가 먼저, 그다음 명령 글자의 경로 순으로 믿는 레포 6개까지. git은 믿는 워크스페이스 안의 폴더에서만
- * 부르고, 찾은 최상위는 어떤 워크스페이스가 그와 같거나 그 안일 때만 믿는다. 레포를 못 찾았거나 믿지 않는 레포의 경로는
- * 폴더가 아닌 것만 loose로 직접 본다.
+ * 부르고, 찾은 최상위는 어떤 워크스페이스가 그와 같거나 그 안일 때만 믿는다. 워크스페이스가 모두 레포의 하위 폴더면 그
+ * 폴더들(scope)만 git으로 본다(큰 레포 전체를 훑지 않게). 레포를 못 찾았거나, 믿지 않거나, 범위 밖인 경로는 폴더가 아닌 것만
+ * loose로 직접 본다.
  */
 function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted = [] } = {}) {
   const snap = { v: 1, at, cwd, repos: [], loose: {} };
@@ -217,24 +221,26 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
     const spaces = (Array.isArray(trusted) ? trusted : []).filter((w) => typeof w === 'string' && path.isAbsolute(w))
       .map((w) => path.resolve(w));
     const found = []; // 믿는 레포
-    const known = []; // 찾은 최상위 { root, ok }. 믿지 않는 레포도 적어 두어 그 안에서 git을 다시 부르지 않는다
+    const known = []; // 찾은 최상위 { root, ok, scope }. 믿지 않는 레포도 적어 두어 그 안에서 git을 다시 부르지 않는다
     const notRepo = new Set();
     const loose = [];
-    const inTrustedRepo = (dir) => {
+    const covers = (k, real) => k.ok && (k.scope === null || k.scope.some((s) => inside(path.join(k.root, s), real)));
+    const inTrustedRepo = (dir) => { // 믿는 레포의 범위 안이면 true
       const real = realDir(dir);
       const hit = known.find((k) => inside(k.root, real) && !nestedGit(k.root, real));
-      if (hit) return hit.ok;
+      if (hit) return covers(hit, real);
       // 6개를 넘는 레포의 파일도 loose로 직접 본다
       if (notRepo.has(real) || found.length >= MAX_REPOS || !spaces.some((w) => inside(w, real))) return false;
       const repo = findRepo(real);
       if (!repo) { notRepo.add(real); return false; }
       let k = known.find((x) => x.root === repo.root);
       if (!k) {
-        k = { root: repo.root, ok: spaces.some((w) => inside(repo.root, w)) };
+        const rels = spaces.filter((w) => inside(repo.root, w)).map((w) => path.relative(repo.root, w).split(path.sep).join('/'));
+        k = { root: repo.root, ok: rels.length > 0, scope: rels.includes('') ? null : [...new Set(rels)].sort() };
         known.push(k);
-        if (k.ok) found.push(repo);
+        if (k.ok) found.push({ ...repo, scope: k.scope });
       }
-      return k.ok;
+      return covers(k, real);
     };
     if (typeof cwd === 'string' && isDir(cwd)) inTrustedRepo(cwd);
     let paths = [];
@@ -246,7 +252,7 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
     const budget = { left: MAX_TOTAL_BYTES };
     for (const repo of found) {
       const logs = logSizes(repo);
-      const out = tryGit(repo.root, STATUS);
+      const out = tryGit(repo.root, [...STATUS, ...pathspecs(repo.scope)]);
       if (out === null) continue;
       const files = Object.create(null); // 파일 이름이 __proto__여도 여느 키처럼
       for (const rel of statusPaths(out)) {
@@ -309,6 +315,13 @@ function blobsAt(root, head, rels) {
 function safeRel(root, rel) {
   return rel !== '' && !path.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..') && inside(root, path.join(root, rel));
 }
+/** 스냅숏의 범위: null(레포 전체)이거나, 최상위 안 폴더를 가리키는 '/' 경로들(빈·.·.. 조각 없음). 아니면 undefined */
+function scopeIn(root, scope) {
+  if (scope === null) return null;
+  const ok = Array.isArray(scope) && scope.length > 0 && scope.every((s) => typeof s === 'string' && safeRel(root, s)
+    && s.split('/').every((seg) => seg !== '' && seg !== '.'));
+  return ok ? scope : undefined;
+}
 
 /** 지금 보통 파일이고 합계 상한 이하이며 크기·수정 시각이 전과 다르면 true(지워졌거나 폴더면 false) */
 function touched(abs, pre) {
@@ -334,6 +347,9 @@ function repoChanges(repo) {
   const { root, gitDir, commonDir, files, logs: pre } = repo;
   if (![root, gitDir, commonDir].every((p) => typeof p === 'string' && path.isAbsolute(p))) return [];
   const head = HEAD_RE.test(repo.head) ? repo.head : null; // 아니면 HEAD 없음으로 본다
+  const scope = scopeIn(root, repo.scope);
+  if (scope === undefined) return []; // 고친 범위
+  const inScope = (rel) => scope === null || scope.some((s) => rel === s || rel.startsWith(`${s}/`));
   const now = logSizes(repo);
   if (now.stash !== pre.stash || now.head < pre.head) return []; // stash·stash pop, 또는 무엇이 붙었는지 모름
   const cands = new Set(Object.keys(files));
@@ -342,15 +358,16 @@ function repoChanges(repo) {
     const kind = added === null ? 'other' : classifyReflog(added);
     if (kind === 'other') return [];
     if (kind === 'commit' && head) { // 커밋된 파일은 status에 안 나온다
-      for (const rel of (tryGit(root, ['diff', '--name-only', '--no-renames', '-z', head, 'HEAD']) || '').split('\0')) cands.add(rel);
+      const names = tryGit(root, ['diff', '--name-only', '--no-renames', '-z', head, 'HEAD', ...pathspecs(scope)]);
+      for (const rel of (names || '').split('\0')) cands.add(rel);
     }
   }
-  const out = tryGit(root, STATUS);
+  const out = tryGit(root, [...STATUS, ...pathspecs(scope)]);
   if (out === null) return [];
   for (const rel of statusPaths(out)) cands.add(rel);
   const looks = [];
   for (const rel of [...cands].sort()) {
-    if (!safeRel(root, rel)) continue;
+    if (!safeRel(root, rel) || !inScope(rel)) continue;
     const abs = path.join(root, rel);
     const p = Object.hasOwn(files, rel) ? files[rel] : null;
     if (touched(abs, p)) looks.push({ rel, abs, p });
