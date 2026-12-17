@@ -11,6 +11,7 @@ function splitWords(command, win32) {
   let cur = '';
   let has = false; // '' 같은 빈 따옴표도 낱말로 센다(나중에 빈 글자라 걸러진다)
   let quote = null;
+  const heredocs = []; // 같은 줄에서 연 heredoc들 { delim, dash }. 줄이 끝나면 본문을 건너뛴다
   const flush = () => { if (has && cur) words.push(cur); cur = ''; has = false; };
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
@@ -18,12 +19,42 @@ function splitWords(command, win32) {
       if (c === "'") quote = null; else cur += c;
     } else if (quote === '"') {
       if (c === '"') quote = null;
+      else if (c === '\\' && !win32 && command[i + 1] === '\n') i++; // 줄 잇기: 둘 다 버린다
       else if (c === '\\' && !win32 && i + 1 < command.length) cur += command[++i];
       else cur += c;
     } else if (c === "'" || c === '"') {
       quote = c; has = true;
+    } else if (c === '\\' && !win32 && command[i + 1] === '\n') {
+      flush(); i++; // 줄 잇기는 낱말 구분
     } else if (c === '\\' && !win32 && i + 1 < command.length) {
       cur += command[++i]; has = true;
+    } else if (c === '<' && command[i + 1] === '<') {
+      flush();
+      if (command[i + 2] === '<') { i += 2; continue; } // <<< here-string은 heredoc이 아니다
+      let j = i + 2;
+      const dash = command[j] === '-';
+      if (dash) j++;
+      while (command[j] === ' ' || command[j] === '\t') j++;
+      let delim = '';
+      for (; j < command.length && !SEPARATORS.has(command[j]); j++) {
+        if (command[j] !== "'" && command[j] !== '"' && command[j] !== '\\') delim += command[j];
+      }
+      if (delim) heredocs.push({ delim, dash });
+      i = j - 1;
+    } else if (c === '\n' && heredocs.length) {
+      flush();
+      let pos = i + 1;
+      for (const { delim, dash } of heredocs.splice(0)) {
+        while (pos < command.length) {
+          let end = command.indexOf('\n', pos);
+          if (end < 0) end = command.length;
+          let l = command.slice(pos, end);
+          if (dash) l = l.replace(/^\t+/, '');
+          pos = Math.min(end + 1, command.length);
+          if (l === delim) break;
+        }
+      }
+      i = pos - 1;
     } else if (SEPARATORS.has(c)) {
       flush();
     } else {

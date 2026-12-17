@@ -27,6 +27,17 @@ test('pathsInCommand: 이스케이프된 공백은 한 낱말', () => {
   assert.deepEqual(pathsInCommand('touch my\\ dir/x', '/w', O), ['/w/my dir/x']);
 });
 
+test('pathsInCommand: 백슬래시 줄 잇기는 낱말 구분(posix)', () => {
+  assert.deepEqual(pathsInCommand('cat a \\\n/tmp/x', '/w', O), ['/tmp/x']);
+  assert.deepEqual(pathsInCommand('cp "a\\\nb" /d/b', '/w', O), ['/d/b']);
+});
+test('pathsInCommand: heredoc 본문은 건너뛰고 같은 줄 리다이렉트와 뒤 명령은 찾는다', () => {
+  assert.deepEqual(pathsInCommand("cat <<EOF > a/b.txt\ndon't\nEOF\ncp x/y z/w", '/w', O), ['/w/a/b.txt', '/w/x/y', '/w/z/w']);
+  assert.deepEqual(pathsInCommand("cat <<-'E' >o/p\n\t\"q/r\nE\n\tx/s", '/w', O), ['/w/o/p', '/w/x/s']);
+  assert.deepEqual(pathsInCommand("cat <<<'a/b' >c/d", '/w', O), ['/w/a/b', '/w/c/d']);
+  assert.deepEqual(pathsInCommand("cat <<E >a/b\nbody it's", '/w', O), ['/w/a/b']);
+});
+
 const line = (msg) => `${'0'.repeat(40)} ${'1'.repeat(40)} A <a@b> 1700000000 +0900\t${msg}\n`;
 test('classifyReflog: 커밋만 있으면 commit, 다른 git 명령이 하나라도 있으면 other', () => {
   assert.equal(classifyReflog(''), 'none');
