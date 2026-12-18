@@ -179,8 +179,9 @@ function secretPath(abs, homedir) {
  * 보통 파일이 아니면(폴더·장치) null
  */
 function fileSnap(abs, budget, homedir) {
-  const st = statOf(abs);
-  if (!st) return { exists: false, text: null };
+  // 링크는 따라가지 않는다: 평범한 이름의 링크가 비밀 파일이나 네트워크 경로를 가리킬 수 있다(승인 전이다)
+  let st;
+  try { st = fs.lstatSync(abs); } catch { return { exists: false, text: null }; }
   if (!st.isFile()) return null;
   let text = null;
   if (st.size <= MAX_FILE_BYTES && st.size <= budget.left && !secretPath(abs, homedir)) {
@@ -271,7 +272,11 @@ function takeBefore({
       let bare = [];
       try { bare = bareWordsInCommand(command, cwd, { platform }).filter((p) => !networkPath(p, platform)).slice(0, 64); } catch { /* 없는 셈 */ }
       // 지금 있는 파일, 또는 아직 없는 점 든 이름(cp a.py b.py·mv의 b.py처럼 명령이 만들 수 있는 파일. sed·ls 같은 명령 이름은 빼려고)
-      for (const p of bare) { const st = statOf(p); if (st ? st.isFile() : path.basename(p).includes('.') && isDir(path.dirname(p))) loose.add(p); }
+      for (const p of bare) {
+        let st = null;
+        try { st = fs.lstatSync(p); } catch { /* 없음 */ } // 링크는 따라가지 않는다
+        if (st ? st.isFile() : path.basename(p).includes('.') && isDir(path.dirname(p))) loose.add(p);
+      }
     }
     for (const p of loose) {
       const s = fileSnap(p, budget, homedir);
@@ -282,11 +287,11 @@ function takeBefore({
     if (!clock.over()) {
       const cands = [];
       if (cwdDir) cands.push({ dir: cwd, plain: true });
-      try { for (const d of cdTargets(command, cwd)) cands.push({ dir: d, plain: true }); } catch { /* 없음 */ }
+      try { for (const d of cdTargets(command, cwd, { homedir, platform })) cands.push({ dir: d, plain: true }); } catch { /* 없음 */ }
       for (const p of paths) cands.push({ dir: isDir(p) ? p : path.dirname(p), plain: false });
       // 믿는 레포가 찍은 범위 안(그 안에 따로 놓인 레포는 git이 보지 않으니 훑는다)
       const covered = (root) => found.some((k) => k.state === 'snapped' && within(k.root, root) && !nestedGit(k.root, root) && covers(k, root));
-      snap.walks = walksBefore(cands, { homedir, budget, secretPath, covered, networkPath: (p) => networkPath(p, platform) });
+      snap.walks = walksBefore(cands, { homedir, budget, secretPath, covered, platform, networkPath: (p) => networkPath(p, platform) });
     }
   } catch { /* 찾은 데까지 */ }
   return snap;

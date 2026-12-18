@@ -92,6 +92,30 @@ test('비밀 파일은 명령 전 내용을 적지 않는다(결과만)', () => 
 });
 
 test('cdTargets: cd·pushd 대상, 따옴표, ~, 변수·글롭·cd - 는 뺀다', () => {
-  assert.deepEqual(cdTargets('cd /a && ls; pushd "b c" ; cd $X; cd - ; (cd ~/d && x)', '/w'),
-    ['/a', '/w/b c', path.join(os.homedir(), 'd')]);
+  assert.deepEqual(cdTargets('cd /a && ls; pushd "b c" ; cd $X; cd - ; (cd ~/d && x)', '/w', { homedir: '/h', platform: 'darwin' }),
+    ['/a', '/w/b c', '/h/d']);
+  assert.deepEqual(cdTargets('cd C:\\x && cd sub', 'C:\\w', { homedir: 'C:\\h', platform: 'win32' }), ['C:\\x', 'C:\\w\\sub']);
+});
+
+test('보안: 명령에 나온 링크가 비밀 파일을 가리켜도 승인 전에 그 내용을 적지 않는다', { skip: process.platform === 'win32' && '링크 만들기에 권한이 필요하다' }, () => {
+  const d = tmp(); const keys = tmp();
+  put(keys, 'id_rsa', 'SECRET-KEY\n');
+  fs.symlinkSync(path.join(keys, 'id_rsa'), path.join(d, 'notes.txt'));
+  const snap = takeBefore({ command: 'cat ./notes.txt notes.txt', cwd: d, trusted: [] });
+  assert.equal(JSON.stringify(snap).includes('SECRET-KEY'), false);
+});
+
+test('보안: .git 파일의 gitdir가 네트워크 경로면 승인 전에 건드리지 않는다', (t) => {
+  const d = tmp();
+  const evil = process.platform === 'win32' ? '//evil.example/share/gitdir' : '/net/evil.example/gitdir';
+  put(d, '.git', `gitdir: ${evil}\n`); put(d, 'a.txt', 'a\n');
+  const calls = [];
+  for (const m of ['statSync', 'lstatSync', 'readFileSync', 'readdirSync', 'realpathSync']) {
+    const orig = fs[m];
+    t.mock.method(fs, m, function (...args) { calls.push(String(args[0])); return orig.apply(this, args); });
+  }
+  const snap = takeBefore({ command: 'python3 gen.py', cwd: d, trusted: [] });
+  assert.deepEqual(calls.filter((p) => /evil/.test(p)), []);
+  assert.equal(snap.walks.length, 1);
+  assert.equal(snap.walks[0].git, null);
 });
