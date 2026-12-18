@@ -42,3 +42,9 @@ test('orcaIds: 채팅 세션 ID와 칸 키를 읽고, 없으면 null', () => {
 test('bashDir는 홈 아래 bash', () => {
   assert.equal(bashDir('/t/h'), path.join('/t/h', 'bash'));
 });
+
+test('eventName: 13자리 밀리초-프로세스-난수.json(시간 순 정렬), 수정 훅도 같은 함수를 내보낸다', () => {
+  const { eventName } = require('../lib/home');
+  assert.match(eventName(1234), new RegExp(`^0000000001234-${process.pid}-\\d+\\.json$`));
+  assert.equal(require('../hooks/orca-edit-hook').eventName, eventName);
+});

@@ -84,6 +84,19 @@ test('workspace.list가 실패하면 workspaces.json을 덮어쓰지 않고, 빈
   } finally { await w2.deactivate(); }
 });
 
+test('워크스페이스 목록은 1초 주기에도 다시 읽는다(5초 캐시): 이벤트가 없어도 새 카드가 workspaces.json에 들어간다', async () => {
+  const f = path.join(home, 'workspaces.json');
+  fs.rmSync(f, { force: true });
+  const w = await mount(); // 처음엔 빈 목록
+  try {
+    await until(() => { try { return JSON.parse(fs.readFileSync(f, 'utf8')).paths.length === 0; } catch { return false; } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alv-ws-bg-')); // 오케스트레이션이 뒤에서 만든 카드
+    w.host.respond('workspace.list', { workspaces: [{ id: 'bg', kind: 'folder', name: 'bg', project: null, projectId: null, path: dir, branch: 'main', hostId: 'local' }], truncated: false });
+    const j = await until(() => { try { const x = JSON.parse(fs.readFileSync(f, 'utf8')); return x.paths.length ? x : null; } catch { return null; } }, 9000);
+    assert.deepEqual(j, { v: 1, paths: [fs.realpathSync(dir)] });
+  } finally { await w.deactivate(); }
+});
+
 test('켜질 때 오래된 Bash 스냅숏(10분 넘은 json)과 남은 tmp는 지우고 새것은 둔다', async () => {
   const dir = path.join(home, 'bash');
   fs.mkdirSync(dir, { recursive: true });

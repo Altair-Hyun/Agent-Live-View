@@ -223,7 +223,11 @@ export default function activate(orca) {
     try { pipeline.checkResets(); } catch (e) { log(`새 요청 확인 오류: ${e.message}`); }
   };
   try { st.watcher = fs.watch(inbox, () => tick()); } catch { /* 폴링만 사용 */ }
-  st.interval = setInterval(tick, SCAN_MS);
+  // 1초마다 워크스페이스 목록도 새로 본다(5초 캐시라 workspace.list는 5초에 한 번). 오케스트레이션이 뒤에서 만든 카드도
+  // 첫 이벤트를 기다리지 않고 workspaces.json에 들어가, 그 카드에서 이름 없이 바뀐 Bash 수정도 처음부터 git으로 본다
+  let listing = null;
+  const refreshWorkspaces = () => { if (!listing) listing = workspaces().catch(() => {}).finally(() => { listing = null; }); };
+  st.interval = setInterval(() => { tick(); refreshWorkspaces(); }, SCAN_MS);
 
   idle();
   sweepBash(home);
