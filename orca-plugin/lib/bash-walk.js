@@ -19,6 +19,35 @@ const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|icns|bmp|tiff?|pdf|zip|gz|tgz|bz2|
 
 const statOf = (p) => { try { return fs.statSync(p); } catch { return null; } };
 const lstatOf = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
+/**
+ * p를 실제 경로로 푼다. 디스크 뿌리부터 조각마다 lstat하고, 링크면 대상을 읽어 네트워크 경로인지 먼저 본 뒤에 따라간다
+ * (중간 조각의 링크도). 네트워크를 가리키는 조각이 있거나 링크가 너무 많으면 null. 없는 조각을 만나면 나머지는 글자
+ * 그대로 붙인다(만들 파일 이름 — 로컬에 없는 경로라 stat해도 어디에도 접속하지 않는다)
+ */
+function safeResolve(p, isNet = () => false) {
+  if (typeof p !== 'string' || !path.isAbsolute(p) || isNet(p)) return null;
+  const abs = path.resolve(p);
+  let cur = path.parse(abs).root;
+  let todo = abs.slice(cur.length).split(path.sep).filter(Boolean);
+  let hops = 0;
+  while (todo.length) {
+    const name = todo.shift();
+    if (name === '.') continue;
+    if (name === '..') { cur = path.dirname(cur); continue; }
+    const next = path.join(cur, name);
+    const l = lstatOf(next);
+    if (!l) return path.join(next, ...todo);
+    if (!l.isSymbolicLink()) { cur = next; continue; }
+    if (++hops > 32) return null;
+    let to;
+    try { to = path.resolve(cur, fs.readlinkSync(next)); } catch { return null; }
+    if (isNet(to)) return null;
+    cur = path.parse(to).root;
+    todo = [...to.slice(cur.length).split(path.sep).filter(Boolean), ...todo];
+  }
+  return isNet(cur) ? null : cur;
+}
+
 const under = (a, b) => b === a || b.startsWith(a.endsWith(path.sep) ? a : a + path.sep); // b가 a와 같거나 a 안
 
 /** 훑지 않는 뿌리: 디스크 뿌리, 홈과 그 위, 임시 폴더 자체(다른 프로그램이 늘 쓴다) */
@@ -44,23 +73,28 @@ function gitTop(dir, homedir) {
 function gitDirsOf(root, isNet = () => false) {
   try {
     const dot = path.join(root, '.git');
+    const l = fs.lstatSync(dot);
+    if (l.isSymbolicLink()) return null; // .git 자체가 링크면 쓰지 않는다
     let gitDir = dot;
-    if (fs.lstatSync(dot).isFile()) {
+    if (l.isFile()) {
       const m = /^gitdir:\s*(.+)\s*$/m.exec(fs.readFileSync(dot, 'utf8'));
       if (!m) return null;
-      gitDir = path.resolve(root, m[1].trim());
-      if (isNet(gitDir)) return null;
+      gitDir = safeResolve(path.resolve(root, m[1].trim()), isNet);
+      if (!gitDir) return null;
     }
     let commonDir = gitDir;
-    try { commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); } catch { /* 보통 레포 */ }
-    if (isNet(commonDir)) return null;
+    const cd = safeResolve(path.join(gitDir, 'commondir'), isNet);
+    if (!cd) return null;
+    let rel = null;
+    try { rel = fs.readFileSync(cd, 'utf8').trim(); } catch { /* 보통 레포 */ }
+    if (rel) { commonDir = safeResolve(path.resolve(gitDir, rel), isNet); if (!commonDir) return null; }
     return { gitDir, commonDir };
   } catch { return null; }
 }
 
 /** HEAD·stash 기록 크기(없으면 -1) */
-function logSizesOf(dirs) {
-  const size = (p) => statOf(p)?.size ?? -1;
+function logSizesOf(dirs, isNet = () => false) {
+  const size = (p) => { const r = safeResolve(p, isNet); return r ? statOf(r)?.size ?? -1 : -1; };
   return { head: size(path.join(dirs.gitDir, 'logs', 'HEAD')), stash: size(path.join(dirs.commonDir, 'logs', 'refs', 'stash')) };
 }
 
@@ -131,20 +165,6 @@ function cdTargets(command, cwd, { homedir = os.homedir(), platform = process.pl
   return out;
 }
 
-/** 링크를 한 칸씩 따라가며 네트워크 경로를 가리키면 null(따라가기 전에 본다). 아니면 실제 경로 */
-function localReal(p, isNet) {
-  let cur = p;
-  for (let hop = 0; hop < 8; hop++) {
-    const l = lstatOf(cur);
-    if (!l) return null;
-    if (!l.isSymbolicLink()) break;
-    let next;
-    try { next = path.resolve(path.dirname(cur), fs.readlinkSync(cur)); } catch { return null; }
-    if (isNet(next)) return null;
-    cur = next;
-  }
-  try { return fs.realpathSync(cur); } catch { return null; }
-}
 
 /**
  * 명령 전: 훑을 뿌리들을 찾아 적는다. dirs: 후보 폴더(cwd·cd 대상은 git이 아니어도, 그 밖은 git 레포일 때만 — plain: false).
@@ -156,8 +176,8 @@ function walksBefore(cands, { homedir, budget, secretPath, covered = () => false
   for (const { dir, plain } of cands) {
     if (walks.length >= MAX_WALK_ROOTS) break;
     if (typeof dir !== 'string' || !path.isAbsolute(dir) || networkPath(dir)) continue;
-    const real = localReal(dir, networkPath);
-    if (!real || networkPath(real) || !statOf(real)?.isDirectory()) continue;
+    const real = safeResolve(dir, networkPath);
+    if (!real || !statOf(real)?.isDirectory()) continue;
     const top = gitTop(real, homedir);
     const root = top || (plain ? real : null);
     if (!root || seen.has(root) || badRoot(root, homedir) || covered(root)) continue;
@@ -165,7 +185,7 @@ function walksBefore(cands, { homedir, budget, secretPath, covered = () => false
     const dirs = top ? gitDirsOf(top, networkPath) : null;
     const w = walk(root, { text: { budget, homedir, secretPath }, platform });
     if (!w) continue; // 너무 크다: 이름이 나온 파일만 본다
-    walks.push({ root, files: w.files, nested: w.nested, git: dirs, logs: dirs ? logSizesOf(dirs) : null });
+    walks.push({ root, files: w.files, nested: w.nested, git: dirs, logs: dirs ? logSizesOf(dirs, networkPath) : null });
   }
   return walks;
 }
@@ -174,15 +194,16 @@ function walksBefore(cands, { homedir, budget, secretPath, covered = () => false
  * 명령 뒤: 뿌리마다 바뀐 듯한 파일 [{ abs, size, before }]. before: 명령 전 내용(없던 파일은 '', 적지 못했으면 null).
  * git 명령(커밋만 빼고)이 돈 뿌리는 뺀다. skip(abs)가 true인 파일(이름이 나와 따로 보는 것)도 뺀다
  */
-function walksAfter(walks, { classifyReflog, readRange, skip = () => false }) {
+function walksAfter(walks, { classifyReflog, readRange, skip = () => false, networkPath = () => false }) {
   const looks = [];
   for (const w of Array.isArray(walks) ? walks : []) {
     if (!w || typeof w.root !== 'string' || !path.isAbsolute(w.root) || !w.files || typeof w.files !== 'object') continue;
     if (w.git && w.logs) {
-      const now = logSizesOf(w.git);
+      const now = logSizesOf(w.git, networkPath);
       if (now.stash !== w.logs.stash || now.head < w.logs.head) continue;
       if (now.head > w.logs.head) {
-        const added = readRange(path.join(w.git.gitDir, 'logs', 'HEAD'), Math.max(w.logs.head, 0), now.head);
+        const log = safeResolve(path.join(w.git.gitDir, 'logs', 'HEAD'), networkPath);
+        const added = log ? readRange(log, Math.max(w.logs.head, 0), now.head) : null;
         if (added === null || classifyReflog(added) === 'other') continue;
       }
     }
@@ -200,4 +221,4 @@ function walksAfter(walks, { classifyReflog, readRange, skip = () => false }) {
   return looks;
 }
 
-module.exports = { walksBefore, walksAfter, cdTargets, walk, MAX_WALK_FILES, MAX_WALK_ROOTS, SKIP_DIRS };
+module.exports = { walksBefore, walksAfter, cdTargets, walk, safeResolve, MAX_WALK_FILES, MAX_WALK_ROOTS, SKIP_DIRS };

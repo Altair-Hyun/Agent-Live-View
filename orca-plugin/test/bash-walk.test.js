@@ -119,3 +119,34 @@ test('보안: .git 파일의 gitdir가 네트워크 경로면 승인 전에 건�
   assert.equal(snap.walks.length, 1);
   assert.equal(snap.walks[0].git, null);
 });
+
+const LINKS = { skip: process.platform === 'win32' && '링크 만들기에 권한이 필요하다' };
+const evilDir = '/net/evil.example/share'; // 만들기만 하고 따라가지 않는 링크 대상(posix 네트워크 경로)
+const isNet = (p) => /^\/(net|network)(\/|$)/i.test(p);
+
+test('safeResolve: 중간 조각의 링크도 대상을 먼저 보고, 네트워크면 null. 없는 이름은 글자 그대로', LINKS, () => {
+  const { safeResolve } = require('../lib/bash-walk');
+  const d = tmp(); const real = tmp();
+  fs.symlinkSync(evilDir, path.join(d, 'share'));
+  fs.symlinkSync(real, path.join(d, 'local'));
+  assert.equal(safeResolve(path.join(d, 'share', 'x.txt'), isNet), null);
+  assert.equal(safeResolve(path.join(d, 'local', 'new', 'y.txt'), isNet), path.join(real, 'new', 'y.txt'));
+  // ..는 글자로 먼저 접는다(그 앞의 링크를 따라가지 않으니 승인 전에는 더 안전하다)
+  assert.equal(safeResolve(`${path.join(d, 'share')}${path.sep}..${path.sep}z`, isNet), path.join(d, 'z'));
+});
+
+test('보안: 명령의 경로 중간에 네트워크를 가리키는 링크가 있으면 승인 전에 그쪽을 건드리지 않는다', LINKS, (t) => {
+  const d = tmp();
+  fs.symlinkSync(evilDir, path.join(d, 'share'));
+  fs.mkdirSync(path.join(d, '.git')); // .git 폴더 안의 logs가 네트워크를 가리키는 링크여도
+  fs.symlinkSync(evilDir, path.join(d, '.git', 'logs'));
+  const calls = [];
+  for (const m of ['statSync', 'lstatSync', 'readFileSync', 'readdirSync', 'realpathSync']) {
+    const orig = fs[m];
+    t.mock.method(fs, m, function (...args) { calls.push(String(args[0])); return orig.apply(this, args); });
+  }
+  const snap = takeBefore({ command: 'sed -i s/a/b/ ./share/x.txt && cd share', cwd: d, trusted: [] });
+  assert.deepEqual(calls.filter((p) => /evil|share[\\/]/.test(p)), []);
+  assert.deepEqual(Object.keys(snap.loose), []);
+  assert.deepEqual(snap.walks[0].logs, { head: -1, stash: -1 });
+});

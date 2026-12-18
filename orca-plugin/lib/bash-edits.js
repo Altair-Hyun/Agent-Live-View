@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathsInCommand, bareWordsInCommand, networkPath } = require('./bash-words');
-const { walksBefore, walksAfter, cdTargets } = require('./bash-walk');
+const { walksBefore, walksAfter, cdTargets, safeResolve } = require('./bash-walk');
 
 const MAX_REPOS = 6;
 const MAX_FILE_BYTES = 256 * 1024; // Pre가 적어 두는 내용: 파일당
@@ -178,15 +178,17 @@ function secretPath(abs, homedir) {
  * 명령 전 파일 하나. 내용은 파일당·스냅숏 합계 상한 안에서만, 비밀 파일이 아닐 때만(아니면 text: null).
  * 보통 파일이 아니면(폴더·장치) null
  */
-function fileSnap(abs, budget, homedir) {
-  // 링크는 따라가지 않는다: 평범한 이름의 링크가 비밀 파일이나 네트워크 경로를 가리킬 수 있다(승인 전이다)
-  let st;
-  try { st = fs.lstatSync(abs); } catch { return { exists: false, text: null }; }
+function fileSnap(abs, budget, homedir, resolve = (p) => safeResolve(p, (q) => networkPath(q))) {
+  // 링크(중간 조각 포함)는 대상을 먼저 보고 따라간다: 네트워크 경로면 건드리지 않고, 실제 파일이 비밀 파일이면 내용을 적지 않는다
+  const real = resolve(abs);
+  if (!real) return null;
+  const st = statOf(real);
+  if (!st) return { exists: false, text: null };
   if (!st.isFile()) return null;
   let text = null;
-  if (st.size <= MAX_FILE_BYTES && st.size <= budget.left && !secretPath(abs, homedir)) {
+  if (st.size <= MAX_FILE_BYTES && st.size <= budget.left && !secretPath(abs, homedir) && !secretPath(real, homedir)) {
     try {
-      const buf = fs.readFileSync(abs);
+      const buf = fs.readFileSync(real);
       if (buf.length <= MAX_FILE_BYTES && buf.length <= budget.left) {
         budget.left -= buf.length;
         text = buf.toString('utf8');
@@ -208,6 +210,19 @@ function takeBefore({
   command, cwd, at = Date.now(), homedir = os.homedir(), platform = process.platform, trusted = [], budgetMs = BUDGET_MS, now = Date.now,
 } = {}) {
   const snap = { v: 1, at, cwd, repos: [], loose: {} };
+  const isNet = (p) => networkPath(p, platform);
+  // 파일 경로를 안전하게 푼다(safeResolve). 폴더는 한 번만 풀어 두고, 파일 자체가 링크일 때만 끝까지 다시 푼다
+  const dirsSeen = new Map();
+  const resolve = (abs) => {
+    const dir = path.dirname(abs);
+    if (!dirsSeen.has(dir)) dirsSeen.set(dir, safeResolve(dir, isNet));
+    const rd = dirsSeen.get(dir);
+    if (rd === null) return null;
+    const p = path.join(rd, path.basename(abs));
+    let l = null;
+    try { l = fs.lstatSync(p); } catch { /* 없음 */ }
+    return l && l.isSymbolicLink() ? safeResolve(p, isNet) : p;
+  };
   try {
     const clock = clockOf(budgetMs, now);
     const spaces = spacesOf(trusted);
@@ -239,7 +254,8 @@ function takeBefore({
     const cwdRepo = cwdDir ? repoOf(cwd) : null;
     let paths = [];
     // 승인 전이다: 명령 글자가 가리키는 네트워크 경로는 건드리지 않는다(stat만으로 그 서버에 접속한다)
-    try { paths = pathsInCommand(command, cwd, { homedir, platform }).filter((p) => !networkPath(p, platform)); } catch { /* cwd가 이상하면 경로 없이 */ }
+    // 중간 조각의 링크가 네트워크를 가리키는 경로도 뺀다(조각마다 lstat, 따라가기 전에 대상을 본다)
+    try { paths = pathsInCommand(command, cwd, { homedir, platform }).filter((p) => !networkPath(p, platform) && resolve(p) !== null); } catch { /* cwd가 이상하면 경로 없이 */ }
     const named = []; // 명령에 이름이 나온 파일 { p, k }: k는 그 파일을 덮는 믿는 레포(없으면 null)
     for (const p of paths) {
       const dir = isDir(p) ? p : isDir(path.dirname(p)) ? path.dirname(p) : null; // 둘 다 없으면 sed 식 같은 헛것
@@ -260,7 +276,7 @@ function takeBefore({
       }
       const files = Object.create(null); // 파일 이름이 __proto__여도 여느 키처럼
       for (const rel of rels) {
-        const s = fileSnap(path.join(k.root, rel), budget, homedir);
+        const s = fileSnap(path.join(k.root, rel), budget, homedir, resolve);
         if (s) files[rel] = s;
       }
       k.state = 'snapped';
@@ -279,7 +295,7 @@ function takeBefore({
       }
     }
     for (const p of loose) {
-      const s = fileSnap(p, budget, homedir);
+      const s = fileSnap(p, budget, homedir, resolve);
       if (s) snap.loose[p] = s;
     }
     // 믿는 레포가 git으로 보지 못하는 곳(카드가 아닌 레포·폴더): git 없이 파일 크기·시각을 훑어 이름 없이 고친 파일도 찾는다.
@@ -475,7 +491,7 @@ function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, no
     const looseSet = new Set(Object.keys(snap.loose || {}));
     const gitSeen = (Array.isArray(snap.repos) ? snap.repos : []).filter((r) => r && typeof r.root === 'string' && path.isAbsolute(r.root)).map((r) => r.root);
     const seen = (abs) => looseSet.has(abs) || gitSeen.some((r) => inside(r, abs) && !nestedGit(r, path.dirname(abs)));
-    try { looks.push(...walksAfter(snap.walks, { classifyReflog, readRange, skip: seen })); } catch { /* 훑기만 건너뛴다 */ }
+    try { looks.push(...walksAfter(snap.walks, { classifyReflog, readRange, skip: seen, networkPath: (p) => networkPath(p) })); } catch { /* 훑기만 건너뛴다 */ }
   }
   run.total += looks.length;
   take(run, looks);
