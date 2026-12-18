@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { createStaticServer, createStatics, resolveFile } = require('../lib/static-files');
+const { createStaticServer, createStatics, resolveFile, broadFolder } = require('../lib/static-files');
 
 function project() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-static-')));
@@ -18,6 +18,10 @@ function project() {
   put('.git/config', '[core]');
   put('keys/id_rsa', 'KEY');
   put('certs/server.pem', 'PEM');
+  put('data/app.sqlite', 'DB');
+  put('config/credentials.json', '{}');
+  put('config/secrets.yaml', 'k: v');
+  put('notes.docx', 'DOC');
   return { root, put };
 }
 
@@ -47,11 +51,11 @@ test('파일 서버: HTML·CSS를 형식에 맞게, 캐시 없이 내보내고 �
   assert.equal((await get(s.origin, `/docs/${encodeURIComponent('한글 페이지.html')}`)).body, '<p>hi</p>');
 });
 
-test('파일 서버: 숨김 파일·비밀 키·폴더 밖(인코딩한 .. 포함)은 404', async (t) => {
+test('파일 서버: 숨김 파일·비밀 파일·웹 형식이 아닌 파일·폴더 밖(인코딩한 .. 포함)은 404', async (t) => {
   const { root } = project();
   const s = await createStaticServer(root);
   t.after(() => s.close());
-  for (const p of ['/.env', '/.git/config', '/keys/id_rsa', '/certs/server.pem', '/../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd', '/docs/..%2F.env', '/nope.html', '/keys/']) {
+  for (const p of ['/.env', '/.git/config', '/keys/id_rsa', '/certs/server.pem', '/data/app.sqlite', '/config/credentials.json', '/config/secrets.yaml', '/notes.docx', '/../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd', '/docs/..%2F.env', '/nope.html', '/keys/']) {
     assert.equal((await get(s.origin, p)).status, 404, p);
   }
 });
@@ -92,4 +96,32 @@ test('urlFor: 프로젝트마다 서버 하나, 경로는 인코딩, 프로젝�
   assert.equal(await statics.originOf(root), new URL(a).origin);
   assert.equal(await statics.urlFor(root, path.join(path.dirname(root), 'other.html')), null);
   assert.equal((await get(new URL(a).origin, new URL(a).pathname)).body, '<p>hi</p>');
+});
+
+test('넓은 폴더: 뿌리·홈과 그 위·임시 폴더 자체·홈 바로 아래 Downloads 같은 곳', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'alv-home-')));
+  for (const d of ['Downloads', 'Desktop', 'projects/site']) fs.mkdirSync(path.join(home, d), { recursive: true });
+  const tmp = [os.tmpdir()];
+  const broad = (d) => broadFolder(d, { home, tmp });
+  assert.equal(broad(path.parse(home).root), true);
+  assert.equal(broad(home), true);
+  assert.equal(broad(path.dirname(home)), true);
+  assert.equal(broad(os.tmpdir()), true);
+  assert.equal(broad(path.join(home, 'Downloads')), true);
+  assert.equal(broad(path.join(home, 'Desktop')), true);
+  assert.equal(broad(path.join(home, 'projects')), false);
+  assert.equal(broad(path.join(home, 'projects', 'site')), false);
+});
+
+test('넓은 폴더의 파일 서버는 고친 HTML만 내보낸다(옆 파일·CSS는 404)', async (t) => {
+  const { root } = project();
+  const statics = createStatics({ isBroad: () => true });
+  t.after(() => statics.closeAll());
+  const a = new URL(await statics.urlFor(root, path.join(root, 'index.html')));
+  assert.equal((await get(a.origin, '/index.html')).status, 200);
+  assert.equal((await get(a.origin, '/style.css')).status, 404);
+  assert.equal((await get(a.origin, '/site/')).status, 404);
+  const b = new URL(await statics.urlFor(root, path.join(root, 'site', 'index.html')));
+  assert.equal(b.origin, a.origin);
+  assert.equal((await get(a.origin, '/site/index.html')).body, '<p>site</p>');
 });

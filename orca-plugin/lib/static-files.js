@@ -3,15 +3,19 @@
 // - 이 컴퓨터(127.0.0.1)에서만 받고, Host가 자기 주소가 아니면 403(DNS 리바인딩으로 다른 사이트가 읽지 못하게)
 // - GET·HEAD만. 폴더 목록은 없고 폴더는 index.html만
 // - 실제 경로(링크를 따라간 뒤)가 프로젝트 폴더 안이어야 하고, 그 안에서 점으로 시작하는 이름(.env·.git·.ssh…)과
-//   비밀 키 파일(id_rsa·*.pem·*.key…)은 내보내지 않는다
+//   비밀 파일(id_rsa·*.pem·*.key·credentials.json…)은 내보내지 않는다. 웹에서 쓰는 형식(TYPES)만 내보낸다
+// - 홈·그 위·파일 시스템 뿌리·임시 폴더 자체·홈 바로 아래의 Downloads 같은 넓은 폴더면 고친 HTML 파일만 내보낸다
+//   (같은 주소의 페이지 스크립트가 옆 파일을 읽을 수 있으므로, 넓은 폴더를 통째로 열지 않는다)
 // - 고칠 때마다 다시 읽도록 캐시하지 않는다
 'use strict';
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const HTML_RE = /\.html?$/i;
-const SECRET_NAME = /^(id_rsa.*|id_ed25519.*|id_ecdsa.*|id_dsa.*|.*\.(pem|key|p12|pfx|keystore|jks))$/i;
+const SECRET_NAME = /^(id_rsa.*|id_ed25519.*|id_ecdsa.*|id_dsa.*|.*\.(pem|key|p12|pfx|keystore|jks)|credentials(\..*)?|secrets?\.(json|ya?ml|toml|env|txt)|service[-_]?account.*\.json)$/i;
+const HOME_BROAD = /^(desktop|documents|downloads|library|movies|music|pictures|public|onedrive.*|icloud.*|dropbox|google drive)$/i;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -20,7 +24,20 @@ const TYPES = {
   '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.bmp': 'image/bmp',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.pdf': 'application/pdf',
+  '.csv': 'text/csv; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.webmanifest': 'application/manifest+json',
+  '.gltf': 'model/gltf+json', '.glb': 'model/gltf-binary',
 };
+const realOr = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
+/** 통째로 내보내기엔 넓은 폴더인가: 파일 시스템 뿌리, 홈과 그 위, 임시 폴더 자체, 홈 바로 아래의 Downloads·Documents 같은 곳 */
+function broadFolder(dir, { home = os.homedir(), tmp = [os.tmpdir(), '/tmp', '/var/tmp'] } = {}) {
+  const base = realOr(dir);
+  if (path.parse(base).root === base) return true;
+  const h = home ? realOr(home) : null;
+  if (h && (base === h || h.startsWith(base + path.sep))) return true;
+  if (tmp.some((t) => realOr(t) === base)) return true;
+  return !!h && path.dirname(base) === h && HOME_BROAD.test(path.basename(base));
+}
 
 /** 내보내도 되는 실제 경로인가: base 안이고, base 아래 이름 중 점으로 시작하거나 비밀 키 이름인 것이 없다 */
 function allowed(base, real) {
@@ -28,9 +45,10 @@ function allowed(base, real) {
   const parts = path.relative(base, real).split(path.sep).filter(Boolean);
   return !parts.some((p) => p.startsWith('.')) && !(parts.length && SECRET_NAME.test(parts[parts.length - 1]));
 }
+const servable = (file) => Object.prototype.hasOwnProperty.call(TYPES, path.extname(file).toLowerCase());
 
-/** 요청 주소 → 내보낼 파일의 실제 경로(없거나 막히면 null) */
-function resolveFile(base, url) {
+/** 요청 주소 → 내보낼 파일의 실제 경로(없거나 막히면 null). only: 이 파일들만(넓은 폴더) */
+function resolveFile(base, url, only = null) {
   let parts;
   try { parts = decodeURIComponent(new URL(url, 'http://local').pathname).split('/').filter(Boolean); } catch { return null; }
   if (parts.some((p) => p.startsWith('.') || p.includes('\\') || p.includes('\0'))) return null; // ..·숨김 이름·Windows 구분자
@@ -44,11 +62,13 @@ function resolveFile(base, url) {
     if (!file || !allowed(base, file)) return null;
     try { st = fs.statSync(file); } catch { return null; }
   }
-  return st.isFile() ? file : null;
+  if (!st.isFile() || !servable(file)) return null;
+  return only && !only.has(file) ? null : file;
 }
 
-/** @returns {Promise<{ origin: string, close(): void }>} */
-function createStaticServer(root) {
+/** @param {{ only?: Set<string>|null }} [opts] only: 내보낼 파일(실제 경로)만. 넓은 폴더에서 쓴다
+ *  @returns {Promise<{ origin: string, close(): void }>} */
+function createStaticServer(root, { only = null } = {}) {
   const base = fs.realpathSync(root);
   const server = http.createServer((req, res) => {
     const end = (code, text) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(text); };
@@ -56,10 +76,10 @@ function createStaticServer(root) {
     const host = String(req.headers.host || '').toLowerCase();
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return end(403, 'Forbidden');
     if (req.method !== 'GET' && req.method !== 'HEAD') return end(405, 'Method Not Allowed');
-    const file = resolveFile(base, req.url);
+    const file = resolveFile(base, req.url, only);
     if (!file) return end(404, 'Not Found');
     res.writeHead(200, {
-      'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'content-type': TYPES[path.extname(file).toLowerCase()],
       'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
     });
     if (req.method === 'HEAD') return res.end();
@@ -75,40 +95,43 @@ function createStaticServer(root) {
 }
 
 /** 프로젝트(기준 폴더)마다 파일 서버 하나 */
-function createStatics({ createServer = createStaticServer, log = () => {} } = {}) {
-  const byRoot = new Map(); // 기준 폴더 → Promise<서버>
+function createStatics({ createServer = createStaticServer, isBroad = broadFolder, log = () => {} } = {}) {
+  const byRoot = new Map(); // 기준 폴더 → { p: Promise<서버>, only: Set|null }
 
   function serverFor(root) {
-    let p = byRoot.get(root);
-    if (!p) {
-      p = createServer(root);
-      byRoot.set(root, p);
-      p.then((s) => log(`파일 서버: ${root} → ${s.origin}`), (e) => { byRoot.delete(root); log(`파일 서버 실패: ${e.message}`); });
+    let e = byRoot.get(root);
+    if (!e) {
+      const only = isBroad(root) ? new Set() : null;
+      e = { p: createServer(root, { only }), only };
+      byRoot.set(root, e);
+      e.p.then((s) => log(`파일 서버${only ? '(고친 HTML만)' : ''}: ${root} → ${s.origin}`), (err) => { byRoot.delete(root); log(`파일 서버 실패: ${err.message}`); });
     }
-    return p;
+    return e;
   }
 
   /** 그 파일을 여는 주소. 파일이 기준 폴더 밖이면 null */
   async function urlFor(root, file) {
     const rel = path.relative(root, file);
     if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-    const s = await serverFor(root);
+    const e = serverFor(root);
+    if (e.only) e.only.add(realOr(file));
+    const s = await e.p;
     return `${s.origin}/${rel.split(path.sep).map(encodeURIComponent).join('/')}`;
   }
 
   /** 이미 띄운 파일 서버의 주소(없으면 null): 같은 프로젝트의 CSS·JS를 고치면 열린 화면을 다시 읽는 데 쓴다 */
   async function originOf(root) {
-    const p = byRoot.get(root);
-    if (!p) return null;
-    try { return (await p).origin; } catch { return null; }
+    const e = byRoot.get(root);
+    if (!e) return null;
+    try { return (await e.p).origin; } catch { return null; }
   }
 
   function closeAll() {
-    for (const p of byRoot.values()) p.then((s) => s.close(), () => {});
+    for (const e of byRoot.values()) e.p.then((s) => s.close(), () => {});
     byRoot.clear();
   }
 
   return { urlFor, originOf, closeAll };
 }
 
-module.exports = { createStaticServer, createStatics, resolveFile, HTML_RE };
+module.exports = { createStaticServer, createStatics, resolveFile, broadFolder, HTML_RE };
