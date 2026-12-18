@@ -7,6 +7,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { writeEvent } = require('../hooks/orca-edit-hook');
+const { handle } = require('../hooks/orca-bash-hook');
+const { execFileSync } = require('child_process');
 const { markAlive, saveMarks, marksFile } = require('../shared/lib/marks');
 const { Recorder } = require('../shared/lib/history');
 
@@ -138,6 +140,152 @@ test('기록 찾기: Orca 홈의 요청을 list로 보여 준다', () => {
   const r = run('orca-history.js', ['list'], { ORCA_LIVE_VIEW_HOME: home }, proj);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /src\/Toolbar\.jsx \+1 -1/);
+});
+
+// ── Bash 훅 ──
+const bashInput = (event, cwd, command, id = 'toolu_1') =>
+  ({ hook_event_name: event, tool_name: 'Bash', tool_use_id: id, session_id: 's1', cwd, tool_input: { command } });
+const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: ['ignore', 'pipe', 'ignore'] });
+/** home(워커 표시·workspaces.json) + 임시 git 레포(a.txt='a\n') */
+function bashSetup({ trust = true, files = ['a.txt'] } = {}) {
+  const home = tmp('alv-bh-');
+  const repo = fs.realpathSync(tmp('alv-bash-repo-'));
+  git(repo, 'init', '-q');
+  for (const f of files) fs.writeFileSync(path.join(repo, f), `${f[0]}\n`);
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'init');
+  if (trust) fs.writeFileSync(path.join(home, 'workspaces.json'), JSON.stringify({ v: 1, paths: [repo] }));
+  const stop = markAlive(home);
+  const env = { ...ORCA, ORCA_AGENT_SESSION_ID: 'S1' };
+  return { home, repo, stop, env, opt: { env, home } };
+}
+const inboxEvents = (home) => fs.readdirSync(path.join(home, 'inbox')).filter((n) => n.endsWith('.json')).sort()
+  .map((n) => JSON.parse(fs.readFileSync(path.join(home, 'inbox', n), 'utf8')));
+
+test('Bash 훅: Pre → 명령 → Post면 바뀐 파일마다 Write 이벤트, 스냅숏은 지운다', async () => {
+  const { home, repo, stop, opt } = bashSetup();
+  try {
+    const cmd = 'echo b > a.txt';
+    const pre = await handle(bashInput('PreToolUse', repo, cmd), opt);
+    assert.equal(pre.length, 1);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'b\n');
+    const out = await handle(bashInput('PostToolUse', repo, cmd), opt);
+    assert.equal(out.length, 1);
+    const [ev] = inboxEvents(home);
+    assert.equal(ev.tool, 'Write');
+    assert.equal(ev.original, 'a\n');
+    assert.equal(ev.snapshots[ev.file], 'b\n');
+    assert.equal(path.basename(ev.file), 'a.txt');
+    assert.deepEqual(ev.bash, { id: 'toolu_1', command: cmd, count: 1, index: 0 });
+    assert.deepEqual(ev.orca, { session: 'S1', pane: null });
+    assert.deepEqual(fs.readdirSync(path.join(home, 'bash')), []);
+  } finally { stop(); }
+});
+
+test('Bash 훅: PostToolUseFailure도 같은 처리', async () => {
+  const { home, repo, stop, opt } = bashSetup();
+  try {
+    const cmd = 'echo b > a.txt; false';
+    await handle(bashInput('PreToolUse', repo, cmd), opt);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'b\n');
+    const out = await handle(bashInput('PostToolUseFailure', repo, cmd), opt);
+    assert.equal(out.length, 1);
+    const ev = inboxEvents(home)[0];
+    assert.equal(ev.snapshots[ev.file], 'b\n');
+    assert.deepEqual(fs.readdirSync(path.join(home, 'bash')), []);
+  } finally { stop(); }
+});
+
+test('Bash 훅: Pre 없이 온 Post는 아무것도 쓰지 않는다', async () => {
+  const { home, repo, stop, opt } = bashSetup();
+  try {
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'b\n');
+    assert.deepEqual(await handle(bashInput('PostToolUse', repo, 'echo b > a.txt'), opt), []);
+    assert.equal(fs.existsSync(path.join(home, 'inbox')) ? inboxEvents(home).length : 0, 0);
+  } finally { stop(); }
+});
+
+test('Bash 훅: 워커 표시가 없거나 Orca가 아니면 Pre도 쓰지 않는다', async () => {
+  const { home, repo, stop, env } = bashSetup();
+  try {
+    assert.deepEqual(await handle(bashInput('PreToolUse', repo, 'ls'), { env: { CLAUDE_CODE_ENTRYPOINT: 'orca' }, home }), []);
+    assert.deepEqual(await handle(bashInput('PreToolUse', repo, 'ls'), { env: { ...env, AGENT_LIVE_VIEW_DISABLE: '1' }, home }), []);
+    assert.deepEqual(await handle({ ...bashInput('PreToolUse', repo, 'ls'), tool_name: 'Read' }, { env, home }), []);
+    stop();
+    assert.deepEqual(await handle(bashInput('PreToolUse', repo, 'ls'), { env, home }), []);
+    assert.equal(fs.existsSync(path.join(home, 'bash')), false);
+  } finally { stop(); }
+});
+
+test('Bash 훅: 10분 넘은 스냅숏은 다음 Pre가 지운다', async () => {
+  const { home, repo, stop, opt } = bashSetup();
+  try {
+    const dir = path.join(home, 'bash');
+    fs.mkdirSync(dir, { recursive: true });
+    const old = path.join(dir, 'old.json');
+    const fresh = path.join(dir, 'fresh.json');
+    fs.writeFileSync(old, '{}');
+    fs.writeFileSync(fresh, '{}');
+    const t = new Date(Date.now() - 11 * 60 * 1000);
+    fs.utimesSync(old, t, t);
+    await handle(bashInput('PreToolUse', repo, 'ls'), opt);
+    assert.equal(fs.existsSync(old), false);
+    assert.equal(fs.existsSync(fresh), true);
+  } finally { stop(); }
+});
+
+test('Bash 훅: 파일 셋이면 ts가 index만큼 늘고 count는 3', async () => {
+  const { home, repo, stop, opt } = bashSetup({ files: ['a.txt', 'b.txt', 'c.txt'] });
+  try {
+    const cmd = 'sed -i.bak s/x/y/ a.txt b.txt c.txt';
+    await handle(bashInput('PreToolUse', repo, cmd), opt);
+    for (const f of ['a.txt', 'b.txt', 'c.txt']) fs.writeFileSync(path.join(repo, f), 'new\n');
+    const out = await handle(bashInput('PostToolUse', repo, cmd), { ...opt, now: () => 1000 });
+    assert.equal(out.length, 3);
+    const evs = inboxEvents(home);
+    assert.deepEqual(evs.map((e) => e.ts), [1000, 1001, 1002]);
+    assert.deepEqual(evs.map((e) => e.bash.index), [0, 1, 2]);
+    assert.ok(evs.every((e) => e.bash.count === 3));
+  } finally { stop(); }
+});
+
+test('Bash 훅 스크립트: 깨진 stdin이어도 출력 없이 exit 0', () => {
+  const r = run('orca-bash-hook.js', '{bad', ORCA);
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, '');
+});
+
+test('Bash 훅: workspaces.json에 없는 레포는 git을 부르지 않고, 명령에 직접 나온 파일만 본다', async () => {
+  const { home, repo, stop, opt } = bashSetup({ trust: false, files: ['a.txt', 'b.txt'] });
+  try {
+    const cmd = 'sed -i.bak s/a/z/ ./a.txt';
+    await handle(bashInput('PreToolUse', repo, cmd), opt);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'zz\n'); // loose는 크기·시각으로 거르니 크기도 바꾼다
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'z\n'); // 이름이 안 나온 파일
+    const out = await handle(bashInput('PostToolUse', repo, cmd), opt);
+    assert.equal(out.length, 1);
+    assert.equal(path.basename(inboxEvents(home)[0].file), 'a.txt');
+  } finally { stop(); }
+});
+
+test('Bash 훅: 복사한 훅 폴더에서 Pre/Post가 동작한다', () => {
+  const { installHookFiles } = require('../lib/orca-hooks');
+  const { home, repo, stop, env } = bashSetup();
+  try {
+    const dest = path.join(home, 'hooks');
+    installHookFiles(path.join(__dirname, '..'), dest);
+    const e = { ...process.env, ...env, ORCA_LIVE_VIEW_HOME: home };
+    const hook = path.join(dest, 'hooks', 'orca-bash-hook.js');
+    const cmd = 'echo b > a.txt';
+    const a = spawnSync(process.execPath, [hook], { input: JSON.stringify(bashInput('PreToolUse', repo, cmd)), env: e, encoding: 'utf8' });
+    assert.equal(a.status, 0);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'b\n');
+    const b = spawnSync(process.execPath, [hook], { input: JSON.stringify(bashInput('PostToolUse', repo, cmd)), env: e, encoding: 'utf8' });
+    assert.equal(b.status, 0);
+    assert.equal(b.stdout, '');
+    assert.equal(inboxEvents(home).length, 1);
+  } finally { stop(); }
 });
 
 test('복사한 훅 폴더(installHookFiles)에서 수정·질문 훅이 그대로 동작한다', () => {

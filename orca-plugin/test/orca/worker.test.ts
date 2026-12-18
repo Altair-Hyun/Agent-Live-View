@@ -58,6 +58,16 @@ test('켜지면 상태 표시줄을 갱신하고, 워커가 살아 있다는 표
   } finally { await w.deactivate(); }
 });
 
+test('켜지면 workspaces.json에 워크스페이스 실제 경로를 쓴다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alv-ws-'));
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'd', project: null, projectId: null, path: dir, branch: 'main', hostId: 'local' }], truncated: false } }, settings: {} });
+  const w = await mountWorker(worker, { host });
+  try {
+    const j = await until(() => { try { return JSON.parse(fs.readFileSync(path.join(home, 'workspaces.json'), 'utf8')); } catch { return null; } });
+    assert.deepEqual(j, { v: 1, paths: [fs.realpathSync(dir)] });
+  } finally { await w.deactivate(); }
+});
+
 test("request('panel.hello')는 지금 요청의 재생(빈 목록)과 훅 상태를 돌려준다", async () => {
   const w = await mount();
   try {
