@@ -14,7 +14,7 @@ const SKILL_MARK = '<!-- installed by the Agent Live View Orca plugin; removed w
 
 /** 플러그인 폴더 → 훅 폴더로 복사할 파일(훅 넷과 그 훅이 쓰는 모듈). 상대 경로를 그대로 둔다 */
 const HOOK_FILES = [
-  'hooks/orca-edit-hook.js', 'hooks/orca-bash-hook.js', 'hooks/orca-prompt-hook.js', 'hooks/orca-history.js', 'lib/home.js', 'lib/bash-edits.js', 'lib/bash-words.js',
+  'hooks/orca-edit-hook.js', 'hooks/orca-bash-hook.js', 'hooks/orca-prompt-hook.js', 'hooks/orca-history.js', 'lib/home.js', 'lib/bash-edits.js', 'lib/bash-words.js', 'lib/bash-walk.js',
   'shared/edit-hook.js', 'shared/prompt-hook.js', 'shared/history.js',
   'shared/lib/marks.js', 'shared/lib/replay.js', 'shared/lib/devserver.js', 'shared/lib/history.js',
 ];
@@ -56,9 +56,10 @@ function handlers(node, destDir, platform = process.platform) {
     'Claude Code': {
       edit: { type: 'command', command: node, args: [edit], timeout: 10 },
       prompt: { type: 'command', command: node, args: [prompt], timeout: 5 },
-      bash: { type: 'command', command: node, args: [bash], timeout: 10 }, // Claude Code만: Codex에는 Bash 훅이 없다
+      bash: { type: 'command', command: node, args: [bash], timeout: 10 },
     },
-    Codex: { edit: codex(edit, 10), prompt: codex(prompt, 5) },
+    // Codex의 셸 명령도 tool_name 'Bash'로 같은 꼴의 Pre·Post 훅이 온다(Codex에는 PostToolUseFailure가 없다)
+    Codex: { edit: codex(edit, 10), prompt: codex(prompt, 5), bash: codex(bash, 10) },
   };
 }
 
@@ -87,7 +88,12 @@ function addOurs(json, t, h) {
   json.hooks = json.hooks && typeof json.hooks === 'object' ? json.hooks : {};
   (json.hooks.PostToolUse = json.hooks.PostToolUse || []).push({ matcher: t.editMatcher, hooks: [h.edit] });
   (json.hooks.UserPromptSubmit = json.hooks.UserPromptSubmit || []).push({ hooks: [h.prompt] });
-  if (h.bash) for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) (json.hooks[ev] = json.hooks[ev] || []).push({ matcher: 'Bash', hooks: [h.bash] });
+  if (h.bash) {
+    const codex = t.agent === 'Codex'; // Codex의 matcher는 정규식이고 PostToolUseFailure가 없다
+    for (const ev of codex ? ['PreToolUse', 'PostToolUse'] : ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) {
+      (json.hooks[ev] = json.hooks[ev] || []).push({ matcher: codex ? '^Bash$' : 'Bash', hooks: [h.bash] });
+    }
+  }
   return json;
 }
 

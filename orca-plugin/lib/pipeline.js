@@ -149,6 +149,7 @@ function createPipeline(deps) {
       try { workspaceId = (await deps.agentWorkspace(ev.orca)) ?? null; } catch (e) { log(`카드 찾기 실패: ${e && e.message}`); }
     }
     workspaceId = workspaceId ?? (ev.cwd ? await deps.workspaceFor(ev.cwd) : null) ?? await deps.workspaceFor(change.file);
+    log(`카드 ${workspaceId ?? '(없음)'} ← ${P.basename(change.file)}`);
     const sid = ev.session && ev.session.id;
     if (sid) { if (!rootsBySession.has(sid)) rootsBySession.set(sid, new Set()); rootsBySession.get(sid).add(root); }
     const { ops } = change;

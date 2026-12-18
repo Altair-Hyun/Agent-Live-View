@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathsInCommand, bareWordsInCommand, networkPath } = require('./bash-words');
+const { walksBefore, walksAfter, cdTargets } = require('./bash-walk');
 
 const MAX_REPOS = 6;
 const MAX_FILE_BYTES = 256 * 1024; // Pre가 적어 두는 내용: 파일당
@@ -269,11 +270,23 @@ function takeBefore({
     if (cwdDir && !(cwdRepo && cwdRepo.state === 'snapped')) {
       let bare = [];
       try { bare = bareWordsInCommand(command, cwd, { platform }).filter((p) => !networkPath(p, platform)).slice(0, 64); } catch { /* 없는 셈 */ }
-      for (const p of bare) if (statOf(p)?.isFile()) loose.add(p);
+      // 지금 있는 파일, 또는 아직 없는 점 든 이름(cp a.py b.py·mv의 b.py처럼 명령이 만들 수 있는 파일. sed·ls 같은 명령 이름은 빼려고)
+      for (const p of bare) { const st = statOf(p); if (st ? st.isFile() : path.basename(p).includes('.') && isDir(path.dirname(p))) loose.add(p); }
     }
     for (const p of loose) {
       const s = fileSnap(p, budget, homedir);
       if (s) snap.loose[p] = s;
+    }
+    // 믿는 레포가 git으로 보지 못하는 곳(카드가 아닌 레포·폴더): git 없이 파일 크기·시각을 훑어 이름 없이 고친 파일도 찾는다.
+    // 뿌리 후보: cwd와 cd 대상은 git이 아니어도, 명령에 이름이 나온 경로는 그 레포(git)일 때만
+    if (!clock.over()) {
+      const cands = [];
+      if (cwdDir) cands.push({ dir: cwd, plain: true });
+      try { for (const d of cdTargets(command, cwd)) cands.push({ dir: d, plain: true }); } catch { /* 없음 */ }
+      for (const p of paths) cands.push({ dir: isDir(p) ? p : path.dirname(p), plain: false });
+      // 믿는 레포가 찍은 범위 안(그 안에 따로 놓인 레포는 git이 보지 않으니 훑는다)
+      const covered = (root) => found.some((k) => k.state === 'snapped' && within(k.root, root) && !nestedGit(k.root, root) && covers(k, root));
+      snap.walks = walksBefore(cands, { homedir, budget, secretPath, covered, networkPath: (p) => networkPath(p, platform) });
     }
   } catch { /* 찾은 데까지 */ }
   return snap;
@@ -451,6 +464,13 @@ function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, no
       const st = touched(abs, pre);
       if (st) looks.push({ abs, size: st.size, before: snapText(pre) });
     } catch { /* 이 파일만 건너뛴다 */ }
+  }
+  // 그다음 훑은 뿌리(카드가 아닌 곳): 이름이 나와 loose로 본 파일, git으로 본 레포 안의 파일(따로 놓인 레포 속은 빼고)은 빼고
+  if (!run.clock.over()) {
+    const looseSet = new Set(Object.keys(snap.loose || {}));
+    const gitSeen = (Array.isArray(snap.repos) ? snap.repos : []).filter((r) => r && typeof r.root === 'string' && path.isAbsolute(r.root)).map((r) => r.root);
+    const seen = (abs) => looseSet.has(abs) || gitSeen.some((r) => inside(r, abs) && !nestedGit(r, path.dirname(abs)));
+    try { looks.push(...walksAfter(snap.walks, { classifyReflog, readRange, skip: seen })); } catch { /* 훑기만 건너뛴다 */ }
   }
   run.total += looks.length;
   take(run, looks);

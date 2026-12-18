@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Orca Bash 훅(PreToolUse·PostToolUse·PostToolUseFailure) — Claude Code용
+// Orca Bash 훅(PreToolUse·PostToolUse·PostToolUseFailure) — Claude Code·Codex 공용(Codex 셸 명령도 tool_name 'Bash')
 // Bash 명령이 파일을 바꾸면 그 결과를 Write 이벤트로 Orca 전달 폴더(inbox)에 남긴다.
 // Pre에서 명령 전 상태(스냅숏)를 <홈>/bash/<id>.json에 저장하고, Post에서 읽어 바뀐 파일마다 이벤트를 쓴 뒤 지운다.
 // Orca 밖의 에이전트, 워커가 꺼져 있을 때, AGENT_LIVE_VIEW_DISABLE이면 아무것도 하지 않는다.
@@ -100,7 +100,7 @@ async function handle(input, { env = process.env, home, now = Date.now, findServ
   changes.forEach((c, i) => {
     const ts = base + i;
     const ev = {
-      v: 1, agent: 'Claude Code', subagent: input.agent_type || null,
+      v: 1, agent: 'turn_id' in input ? 'Codex' : 'Claude Code', subagent: input.agent_type || null,
       session: { id: input.session_id || null, transcript: input.transcript_path || null },
       tool: 'Write', cwd: input.cwd, file: c.file, edits: null, original: c.before, patch: null,
       snapshots: { [c.file]: c.after }, preview_url: previewUrl, ts,
