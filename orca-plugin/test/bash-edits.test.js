@@ -749,6 +749,71 @@ test('I1: 정말 멈춘 git(PATH의 가짜 git)도 시간 상한 안에 끊고, 
   } finally { process.env.PATH = old; }
 });
 
+// ── 승인 전 네트워크 경로(I3), 비밀 파일(M5), 경로 수(M7) ──
+const W = require('../lib/bash-words');
+
+test('I3: networkPath — win32는 \\\\로 시작하는 뿌리(UNC·\\\\?\\UNC·장치·//서버), posix는 /net·/Network 아래', () => {
+  for (const p of ['\\\\evil.example\\share\\x.txt', '//evil.example/share/x.txt', '\\\\?\\UNC\\evil\\s\\z', '\\\\.\\pipe\\p', '\\\\?\\C:\\w\\q', '\\\\evil']) {
+    assert.equal(W.networkPath(p, 'win32'), true, p);
+  }
+  for (const p of ['C:\\w\\a.txt', 'c:/w/b.txt', 'D:\\net\\x']) assert.equal(W.networkPath(p, 'win32'), false, p);
+  for (const p of ['/net', '/net/evil.example/x', '/Network/Servers/y', '/NET/h/z', '/network/x']) assert.equal(W.networkPath(p, 'darwin'), true, p);
+  for (const p of ['/w/net/x', '/netx/c', '/networks/x', '/h/s/t', '/']) assert.equal(W.networkPath(p, 'darwin'), false, p);
+  assert.equal(W.networkPath('/net/h/x', 'linux'), true);
+});
+
+test('I3: takeBefore는 명령 글자의 네트워크 경로를 승인 전에 stat하지도 읽지도 않는다(win32·posix)', (t) => {
+  const d = tmp();
+  put(d, 'ok.txt', 'ok\n');
+  const spy = t.mock.method(fs, 'statSync');
+  const seen = () => spy.mock.calls.map((c) => String(c.arguments[0]));
+  const win = takeBefore({ command: 'type \\\\evil.example\\share\\x.txt & cat //evil.example/share/y.txt \\\\?\\UNC\\evil.example\\s\\z', cwd: d, platform: 'win32', trusted: [] });
+  assert.deepEqual(seen().filter((p) => /evil/.test(p)), []);
+  assert.deepEqual(Object.keys(win.loose), []);
+  spy.mock.resetCalls();
+  const nix = takeBefore({ command: 'cat /net/evil.example/x.txt /Network/Servers/evil.example/y.txt > ./ok.txt', cwd: d, trusted: [] });
+  assert.deepEqual(seen().filter((p) => /evil/.test(p)), []);
+  assert.deepEqual(Object.keys(nix.loose), [path.join(d, 'ok.txt')]);
+});
+
+test('M7: pathsInCommand는 중복 없이 256개까지', () => {
+  const many = Array.from({ length: 300 }, (_, i) => `/w/f${i}.txt`);
+  const out = pathsInCommand(`cat ${many.join(' ')} ${many.slice(0, 10).join(' ')}`, '/w', O);
+  assert.equal(out.length, 256);
+  assert.deepEqual(out, many.slice(0, 256));
+  assert.deepEqual(pathsInCommand('cat /a/b /a/b ./x/y /w/x/y', '/w', O), ['/a/b', '/w/x/y']);
+});
+
+test('M5: 비밀 파일(~/.ssh·~/.aws·~/.gnupg·~/.config/gcloud 아래, .env·.env.*·*.pem·*.key·id_rsa*·id_ed25519*·*.p12·*.pfx)은 내용을 베껴 두지 않는다', () => {
+  const home = tmp(); const d = tmp();
+  for (const dir of ['.ssh', '.aws', '.gnupg', path.join('.config', 'gcloud')]) fs.mkdirSync(path.join(home, dir), { recursive: true });
+  put(home, '.aws/credentials', 'secret\n'); put(home, '.ssh/config', 'Host x\n'); put(home, '.gnupg/pubring.kbx', 'k\n');
+  put(home, path.join('.config', 'gcloud', 'adc.json'), '{}\n');
+  const secrets = ['.env', '.env.local', 'server.pem', 'tls.KEY', 'id_rsa', 'id_ed25519.pub', 'cert.p12', 'c.pfx'];
+  for (const n of [...secrets, 'ok.txt', 'env.txt', 'keys.txt']) put(d, n, `${n}\n`);
+  const cmd = `cat ~/.aws/credentials ~/.ssh/config ~/.gnupg/pubring.kbx ~/.config/gcloud/adc.json ${secrets.join(' ')} ok.txt env.txt keys.txt`;
+  const snap = takeBefore({ command: cmd, cwd: d, homedir: home, trusted: [] });
+  const text = (p) => snap.loose[p] && snap.loose[p].text;
+  for (const p of [...['.aws/credentials', '.ssh/config', '.gnupg/pubring.kbx', '.config/gcloud/adc.json'].map((x) => path.join(home, x)), ...secrets.map((n) => path.join(d, n))]) {
+    assert.ok(snap.loose[p] && snap.loose[p].exists && snap.loose[p].size > 0, p);
+    assert.equal(text(p), null, p);
+  }
+  for (const n of ['ok.txt', 'env.txt', 'keys.txt']) assert.equal(text(path.join(d, n)), `${n}\n`, n);
+});
+
+test('M5: 믿는 레포 안의 비밀 파일도 전 내용을 적지도(Pre) HEAD에서 꺼내지도(Post) 않는다 — 전 모름(결과만)', () => {
+  const r = repo();
+  fs.mkdirSync(path.join(r, 'config'));
+  put(r, 'config/app.key', 'k1\n'); put(r, 'config/plain.txt', 'p1\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'keys');
+  put(r, '.env', 'A=1\n'); // 명령 전부터 untracked
+  const snap = takeBefore({ command: 'gen', cwd: r, trusted: [r] });
+  assert.equal(snap.repos[0].files['.env'].text, null);
+  put(r, '.env', 'A=22\n'); put(r, 'config/app.key', 'k22\n'); put(r, 'config/plain.txt', 'p22\n');
+  assert.deepEqual(post(snap), [
+    ch(path.join(r, '.env'), null, 'A=22\n'), ch(path.join(r, 'config', 'app.key'), null, 'k22\n'), ch(path.join(r, 'config', 'plain.txt'), 'p1\n', 'p22\n'),
+  ]);
+});
+
 test('M11: 전이 Git LFS 포인터 글이면 전을 모름(null)으로 본다', () => {
   const r = repo();
   const pointer = 'version https://git-lfs.github.com/spec/v1\noid sha256:0123abcd\nsize 4096\n';

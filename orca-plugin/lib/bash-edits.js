@@ -8,7 +8,7 @@ const cp = require('child_process'); // cp.execFileSync로 부른다(테스트�
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { pathsInCommand, bareWordsInCommand } = require('./bash-words');
+const { pathsInCommand, bareWordsInCommand, networkPath } = require('./bash-words');
 
 const MAX_REPOS = 6;
 const MAX_FILE_BYTES = 256 * 1024; // Pre가 적어 두는 내용: 파일당
@@ -163,13 +163,26 @@ function statusPaths(out) {
   return rels;
 }
 
-/** 명령 전 파일 하나. 내용은 파일당·스냅숏 합계 상한 안에서만(넘으면 text: null). 보통 파일이 아니면(폴더·장치) null */
-function fileSnap(abs, budget) {
+// 비밀 파일: 홈의 열쇠·자격 증명 폴더 아래이거나 이름이 이런 꼴. 승인 전에 내용을 베껴 두지 않고(Pre는 크기·시각만),
+// Post도 HEAD에서 꺼내지 않는다(전 모름 → 워커가 결과만 보여 주고 기록에 남기지 않는다)
+const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', path.join('.config', 'gcloud')];
+const SECRET_NAME = /^(\.env(\..*)?|id_rsa.*|id_ed25519.*|.*\.(pem|key|p12|pfx))$/i;
+function secretPath(abs, homedir) {
+  if (SECRET_NAME.test(path.basename(abs))) return true;
+  const low = abs.toLowerCase(); // macOS·Windows는 이름 대소문자를 가리지 않는다(가리는 곳에서는 더 많이 뺄 뿐)
+  return SECRET_DIRS.some((d) => { const dir = path.join(homedir, d).toLowerCase(); return low === dir || low.startsWith(dir + path.sep); });
+}
+
+/**
+ * 명령 전 파일 하나. 내용은 파일당·스냅숏 합계 상한 안에서만, 비밀 파일이 아닐 때만(아니면 text: null).
+ * 보통 파일이 아니면(폴더·장치) null
+ */
+function fileSnap(abs, budget, homedir) {
   const st = statOf(abs);
   if (!st) return { exists: false, text: null };
   if (!st.isFile()) return null;
   let text = null;
-  if (st.size <= MAX_FILE_BYTES && st.size <= budget.left) {
+  if (st.size <= MAX_FILE_BYTES && st.size <= budget.left && !secretPath(abs, homedir)) {
     try {
       const buf = fs.readFileSync(abs);
       if (buf.length <= MAX_FILE_BYTES && buf.length <= budget.left) {
@@ -187,8 +200,11 @@ function fileSnap(abs, budget) {
  * 부르고, 찾은 최상위는 어떤 워크스페이스가 그와 같거나 그 안일 때만 믿는다. 워크스페이스가 모두 레포의 하위 폴더면 그
  * 폴더들(scope)만 git으로 본다(큰 레포 전체를 훑지 않게). 명령에 이름이 나온 파일(폴더가 아닌 것) 가운데 믿는 레포가 찍지
  * 못한 것(레포 밖·믿지 않음·범위 밖·시간 초과·tooBig)은 loose로 직접 본다. 전체 시간은 budgetMs까지.
+ * 명령 글자의 네트워크 경로(UNC·/net 등)는 stat도 하지 않는다. 비밀 파일은 내용 없이 크기·시각만 적는다.
  */
-function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted = [], budgetMs = BUDGET_MS, now = Date.now } = {}) {
+function takeBefore({
+  command, cwd, at = Date.now(), homedir = os.homedir(), platform = process.platform, trusted = [], budgetMs = BUDGET_MS, now = Date.now,
+} = {}) {
   const snap = { v: 1, at, cwd, repos: [], loose: {} };
   try {
     const clock = clockOf(budgetMs, now);
@@ -220,7 +236,8 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
     const cwdDir = typeof cwd === 'string' && isDir(cwd);
     const cwdRepo = cwdDir ? repoOf(cwd) : null;
     let paths = [];
-    try { paths = pathsInCommand(command, cwd, { homedir, platform }); } catch { /* cwd가 이상하면 경로 없이 */ }
+    // 승인 전이다: 명령 글자가 가리키는 네트워크 경로는 건드리지 않는다(stat만으로 그 서버에 접속한다)
+    try { paths = pathsInCommand(command, cwd, { homedir, platform }).filter((p) => !networkPath(p, platform)); } catch { /* cwd가 이상하면 경로 없이 */ }
     const named = []; // 명령에 이름이 나온 파일 { p, k }: k는 그 파일을 덮는 믿는 레포(없으면 null)
     for (const p of paths) {
       const dir = isDir(p) ? p : isDir(path.dirname(p)) ? path.dirname(p) : null; // 둘 다 없으면 sed 식 같은 헛것
@@ -241,7 +258,7 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
       }
       const files = Object.create(null); // 파일 이름이 __proto__여도 여느 키처럼
       for (const rel of rels) {
-        const s = fileSnap(path.join(k.root, rel), budget);
+        const s = fileSnap(path.join(k.root, rel), budget, homedir);
         if (s) files[rel] = s;
       }
       k.state = 'snapped';
@@ -251,11 +268,11 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
     // 믿는 레포가 찍지 못한 cwd의 맨 파일 이름(b.txt): 지금 있는 파일이면 loose로. 찍었으면 git이 이미 본다
     if (cwdDir && !(cwdRepo && cwdRepo.state === 'snapped')) {
       let bare = [];
-      try { bare = bareWordsInCommand(command, cwd, { platform }).slice(0, 64); } catch { /* 없는 셈 */ }
+      try { bare = bareWordsInCommand(command, cwd, { platform }).filter((p) => !networkPath(p, platform)).slice(0, 64); } catch { /* 없는 셈 */ }
       for (const p of bare) if (statOf(p)?.isFile()) loose.add(p);
     }
     for (const p of loose) {
-      const s = fileSnap(p, budget);
+      const s = fileSnap(p, budget, homedir);
       if (s) snap.loose[p] = s;
     }
   } catch { /* 찾은 데까지 */ }
@@ -344,7 +361,8 @@ function pair(abs, before) {
 
 /**
  * 바뀐 듯한 파일들(items: { abs, size, before })을 차례로 읽어 run.out에 더한다. 낼 개수가 찼거나, 읽을 바이트가 모자라거나,
- * 시간이 다 되면 그 자리에서 읽기를 멈춘다(run.reading = false). 읽고 보니 같거나 바이너리면 run.total에서 뺀다. 본 개수를 돌려준다
+ * 시간이 다 되면 그 자리에서 읽기를 멈춘다(run.reading = false). 읽고 보니 같거나 바이너리면 run.total에서 뺀다. 본 개수를 돌려준다.
+ * 비밀 파일은 전을 모름(null)으로 낸다
  */
 function take(run, items) {
   let i = 0;
@@ -352,7 +370,7 @@ function take(run, items) {
     const { abs, size, before } = items[i];
     if (!run.reading || run.out.length >= run.max || size > run.readLeft || run.clock.over()) { run.reading = false; break; }
     run.readLeft -= size;
-    const c = pair(abs, before);
+    const c = pair(abs, secretPath(abs, run.homedir) ? null : before);
     if (c) run.out.push(c); else run.total--;
   }
   return i;
@@ -397,10 +415,10 @@ function repoChanges(repo, spaces, run) {
     if (st) looks.push({ rel, abs, p, size: st.size });
   }
   run.total += looks.length;
-  // 앞에서부터 남은 자리만큼씩 읽는다. 그때 깨끗했던 파일의 전은 그 묶음만 cat-file 한 번으로(보통 한 묶음)
+  // 앞에서부터 남은 자리만큼씩 읽는다. 그때 깨끗했던 파일의 전은 그 묶음만 cat-file 한 번으로(보통 한 묶음). 비밀 파일은 묻지 않는다
   for (let i = 0; i < looks.length && run.reading;) {
     const chunk = looks.slice(i, i + Math.max(1, run.max - run.out.length));
-    const blobs = blobsAt(root, head, chunk.filter((l) => !l.p).map((l) => l.rel), run.clock);
+    const blobs = blobsAt(root, head, chunk.filter((l) => !l.p && !secretPath(l.abs, run.homedir)).map((l) => l.rel), run.clock);
     const n = take(run, chunk.map((l) => ({ abs: l.abs, size: l.size, before: l.p ? snapText(l.p) : blobs.get(l.rel) ?? null })));
     i += n;
     if (n < chunk.length) break;
@@ -413,8 +431,8 @@ function repoChanges(repo, spaces, run) {
  * total은 찾은 바뀐 파일 수(크기·시각이 바뀌었지만 상한 때문에 읽지 못한 것 포함, changes.length 이상).
  * trusted를 주면 takeBefore와 같은 규칙으로 믿는 레포에서만 git을 부른다(목록이 아니면 아무 레포도). 안 주면 검사 없이
  */
-function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, now = Date.now } = {}) {
-  const run = { out: [], total: 0, max, readLeft: MAX_READ_BYTES, reading: max > 0, clock: clockOf(budgetMs, now) };
+function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, now = Date.now, homedir = os.homedir() } = {}) {
+  const run = { out: [], total: 0, max, readLeft: MAX_READ_BYTES, reading: max > 0, clock: clockOf(budgetMs, now), homedir };
   if (!snap || snap.v !== 1) return { changes: [], total: 0 };
   const spaces = trusted === undefined ? null : spacesOf(trusted);
   for (const repo of Array.isArray(snap.repos) ? snap.repos : []) {
