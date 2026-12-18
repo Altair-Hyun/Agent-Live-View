@@ -6,6 +6,7 @@
 // 무엇을 하든 exit 0, 출력 없음: 에이전트 작업을 절대 막지 않는다.
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -20,6 +21,14 @@ try {
 } catch { mods = null; }
 
 const STALE_MS = 10 * 60 * 1000; // 남은 스냅숏을 지우는 나이
+const DEV_SERVER_MS = 3000; // 개발 서버 찾기 상한: 느린 lsof 때문에 훅 제한(10초)을 넘겨 이벤트를 잃지 않게
+
+/** 시간 안에 못 끝나면 null */
+function withTimeout(promise, ms) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+  return Promise.race([Promise.resolve(promise).catch(() => null), limit]).finally(() => clearTimeout(timer));
+}
 
 /** 믿는 워크스페이스 경로(워커가 쓴 workspaces.json). 없거나 깨졌으면 [] — 늘 배열 */
 function trustedPaths(home) {
@@ -49,7 +58,7 @@ function sweep(dir, now) {
 }
 
 /** 훅 입력 → 쓴 파일 경로들(Pre: 스냅숏 하나, Post: 이벤트들, 그 밖: []) */
-async function handle(input, { env = process.env, home, now = Date.now } = {}) {
+async function handle(input, { env = process.env, home, now = Date.now, findServer, serverMs = DEV_SERVER_MS } = {}) {
   if (!mods || !input) return [];
   const { orcaHome, isOrcaAgent, inboxDir, bashDir, orcaIds, extensionRunning, writeJsonAtomic, projectRoot,
     findDevServer, UI_FILE_RE, takeBefore, changesAfter, eventName } = mods;
@@ -57,12 +66,13 @@ async function handle(input, { env = process.env, home, now = Date.now } = {}) {
   const dir = home || orcaHome(env);
   if (!extensionRunning(dir)) return [];
   const command = String((input.tool_input && input.tool_input.command) || '');
-  const snapFile = path.join(bashDir(dir), `${idOf(input, command)}.json`);
+  const id = idOf(input, command);
+  const snapFile = path.join(bashDir(dir), `${id}.json`);
   const event = input.hook_event_name;
 
   if (event === 'PreToolUse') {
     sweep(bashDir(dir), Date.now());
-    const snap = takeBefore({ command, cwd: input.cwd, at: now(), homedir: require('os').homedir(), platform: process.platform, trusted: trustedPaths(dir) });
+    const snap = takeBefore({ command, cwd: input.cwd, at: now(), homedir: os.homedir(), platform: process.platform, trusted: trustedPaths(dir) });
     writeJsonAtomic(snapFile, snap);
     return [snapFile];
   }
@@ -77,9 +87,8 @@ async function handle(input, { env = process.env, home, now = Date.now } = {}) {
   // 화면 파일이 하나라도 있으면 미리보기 주소를 한 번 찾아 모든 이벤트에 같이 쓴다
   let previewUrl = null;
   const ui = changes.find((c) => UI_FILE_RE.test(c.file));
-  if (ui) previewUrl = env.AGENT_LIVE_VIEW_PREVIEW_URL || (await findDevServer(projectRoot(path.dirname(ui.file)))) || null;
+  if (ui) previewUrl = env.AGENT_LIVE_VIEW_PREVIEW_URL || (await withTimeout((findServer || findDevServer)(projectRoot(path.dirname(ui.file))), serverMs)) || null;
 
-  const id = idOf(input, command);
   const base = now();
   const out = [];
   changes.forEach((c, i) => {
@@ -109,4 +118,4 @@ if (require.main === module) {
   main().catch(() => {}).finally(() => process.exit(0));
 }
 
-module.exports = { handle };
+module.exports = { handle, withTimeout };
