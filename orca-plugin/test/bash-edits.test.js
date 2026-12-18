@@ -456,3 +456,50 @@ test('git은 모두 GIT_NO_LAZY_FETCH=1로, 커밋 비교는 --no-renames로 부
   for (const c of calls) assert.equal(c.arguments[2].env.GIT_NO_LAZY_FETCH, '1');
   assert.ok(calls[2].arguments[1].includes('--no-renames'));
 });
+
+// ── 고침 2회차 ──
+test('워크스페이스 폴더 이름이 NFD(macOS Finder 한글)여도 범위 안 수정이 보인다', () => {
+  const r = repo();
+  const w = path.join(r, '프로젝트'.normalize('NFD')); // macOS git은 이 안의 경로를 NFC로 준다
+  fs.mkdirSync(w); put(w, 'x.txt', 'a\n'); put(w, 'y.txt', 'y\n');
+  git(r, 'add', '-A'); git(r, 'commit', '-qm', 'w');
+  const real = fs.realpathSync.native(w);
+  const nfc = (c) => ({ ...c, file: c.file.normalize('NFC') }); // 내는 경로는 git·파일 시스템이 준 꼴 그대로
+  for (const trusted of [[real], [real.normalize('NFC')]]) { // Orca 목록이 어느 꼴이어도
+    const snap = takeBefore({ command: `sed -i '' s/a/b/ ./x.txt`, cwd: real, trusted });
+    assert.deepEqual(snap.repos.map((x) => x.root), [r]);
+    assert.deepEqual(snap.loose, {}); // 이름이 나온 x.txt도 범위 안(레포 쪽)으로 본다
+    put(w, 'x.txt', 'bb\n'); put(w, 'y.txt', 'yy\n');
+    assert.deepEqual(post(snap).map(nfc), [ch(path.join(w, 'x.txt'), 'a\n', 'bb\n'), ch(path.join(w, 'y.txt'), 'y\n', 'yy\n')].map(nfc));
+    git(r, 'checkout', '-q', '--', '.');
+  }
+  const snap = JSON.parse(JSON.stringify(takeBefore({ command: 'fmt', cwd: real, trusted: [real] })));
+  snap.repos[0].scope = snap.repos[0].scope.map((s) => s.normalize('NFD')); // 범위가 NFD로 적혀 있어도 git의 rel과 맞춘다
+  put(w, 'y.txt', 'yyy\n');
+  assert.deepEqual(post(snap).map(nfc), [ch(path.join(w, 'y.txt'), 'y\n', 'yyy\n')].map(nfc));
+});
+
+test('이름이 \\r로 끝나는 파일은 전을 cat-file에 묻지 않고 null', { skip: process.platform === 'win32' && 'Windows는 이름에 \\r를 못 쓴다' }, () => {
+  const r = repo();
+  put(r, 'cr', 'one\n'); put(r, 'cr\r', 'two\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'cr'); // cat-file은 줄 끝 \r를 떼어 cr로 읽는다
+  const snap = takeBefore({ command: 'fmt', cwd: r, trusted: [r] });
+  put(r, 'cr', 'one1\n'); put(r, 'cr\r', 'two2\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'cr'), 'one\n', 'one1\n'), ch(path.join(r, 'cr\r'), null, 'two2\n')]);
+});
+
+test('사용자 환경의 GIT_*_PATHSPECS는 git에 넘기지 않는다(범위 pathspec이 깨지지 않게)', () => {
+  const r = repoWithPkg();
+  const w = path.join(r, 'pkg');
+  for (const name of ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+    const old = process.env[name];
+    process.env[name] = '1';
+    try {
+      const snap = takeBefore({ command: 'fmt', cwd: w, trusted: [w] });
+      put(r, 'pkg/p.txt', 'p22\n');
+      assert.deepEqual(post(snap), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n')], name);
+    } finally {
+      if (old === undefined) delete process.env[name]; else process.env[name] = old;
+    }
+    git(r, 'checkout', '-q', '--', '.');
+  }
+});

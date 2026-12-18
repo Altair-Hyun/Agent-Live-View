@@ -125,11 +125,15 @@ const STATUS = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ig
 // 커밋 이름(sha1·sha256)만 쓴다. 스냅숏 파일을 고쳐 git에 옵션(--output=… 등)을 끼우지 못하게
 const HEAD_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
+// 사용자 환경에 있으면 :(literal) 범위 pathspec이 깨진다(Windows는 이름 대소문자를 가리지 않아 대문자로 비교)
+const PATHSPEC_ENV = new Set(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
+
 /** git 한 번: 셸 없음, --no-optional-locks(index도 안 건드림), 부분 클론의 내려받기 없음. stdin은 input이 있을 때만. 실패면 던진다 */
 function git(root, args, { input, encoding = 'utf8' } = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !PATHSPEC_ENV.has(k.toUpperCase())));
   return cp.execFileSync('git', ['--no-optional-locks', '-C', root, ...args], {
     input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], windowsHide: true, encoding,
-    maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+    maxBuffer: 64 * 1024 * 1024, env: { ...env, GIT_NO_LAZY_FETCH: '1' },
   });
 }
 function tryGit(root, args) {
@@ -143,13 +147,16 @@ const isDir = (p) => Boolean(statOf(p)?.isDirectory());
 function realDir(dir) {
   try { return fs.realpathSync.native(dir); } catch { return dir; }
 }
+// 경로 비교는 NFC로 맞춰서 한다: macOS는 Finder가 만든 한글 이름을 NFD로 두지만 git은 NFC로 준다. 읽고 내는 경로는 그대로 둔다
+const nfc = (s) => s.normalize('NFC');
+const relOf = (root, p) => path.relative(nfc(root), nfc(p));
 function inside(root, p) {
-  const rel = path.relative(root, p);
+  const rel = relOf(root, p);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 /** root 아래 p에서 root 쪽으로 올라가며 .git이 또 있으면(안에 따로 놓인 레포) true */
 function nestedGit(root, p) {
-  for (let d = p; inside(root, d) && path.relative(root, d) !== ''; d = path.dirname(d)) {
+  for (let d = p; inside(root, d) && relOf(root, d) !== ''; d = path.dirname(d)) {
     if (statOf(path.join(d, '.git'))) return true;
   }
   return false;
@@ -175,8 +182,12 @@ function logSizes(repo) {
   return { head: size(path.join(repo.gitDir, 'logs', 'HEAD')), stash: size(path.join(repo.commonDir, 'logs', 'refs', 'stash')) };
 }
 
-/** 범위가 있으면 git에 줄 pathspec. :(literal)이라 폴더 이름의 * [ ? 를 글롭으로 읽지 않는다 */
-const pathspecs = (scope) => (scope ? ['--', ...scope.map((s) => `:(literal)${s}`)] : []);
+/**
+ * 범위가 있으면 git에 줄 pathspec. :(literal)이라 폴더 이름의 * [ ? 를 글롭으로 읽지 않는다. 범위는 NFC로 적어 두므로
+ * NFD 꼴도 함께 준다(macOS 밖의 git은 디스크의 바이트 그대로 맞춘다. 없는 쪽은 아무것도 안 걸린다)
+ */
+const pathspecs = (scope) => (scope
+  ? ['--', ...[...new Set(scope.flatMap((s) => [s, s.normalize('NFD')]))].map((s) => `:(literal)${s}`)] : []);
 
 /** status --porcelain=v1 -z: 'XY 경로\0'. X나 Y가 R·C면 다음 칸은 옛 이름이라 건너뛴다 */
 function statusPaths(out) {
@@ -235,7 +246,7 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
       if (!repo) { notRepo.add(real); return false; }
       let k = known.find((x) => x.root === repo.root);
       if (!k) {
-        const rels = spaces.filter((w) => inside(repo.root, w)).map((w) => path.relative(repo.root, w).split(path.sep).join('/'));
+        const rels = spaces.filter((w) => inside(repo.root, w)).map((w) => relOf(repo.root, w).split(path.sep).join('/')); // NFC
         k = { root: repo.root, ok: rels.length > 0, scope: rels.includes('') ? null : [...new Set(rels)].sort() };
         known.push(k);
         if (k.ok) found.push({ ...repo, scope: k.scope });
@@ -289,7 +300,8 @@ function readRange(file, start, end) {
  */
 function blobsAt(root, head, rels) {
   const out = new Map(rels.map((rel) => [rel, head ? null : '']));
-  const asked = head ? rels.filter((rel) => !rel.includes('\n')) : []; // 입력이 줄 단위라 줄바꿈 든 이름은 못 묻는다
+  // 입력이 줄 단위이고 줄 끝 \r도 떼므로 \n·\r가 든 이름은 못 묻는다(전 모름)
+  const asked = head ? rels.filter((rel) => !/[\r\n]/.test(rel)) : [];
   if (!asked.length) return out;
   let buf;
   try {
@@ -349,7 +361,8 @@ function repoChanges(repo) {
   const head = HEAD_RE.test(repo.head) ? repo.head : null; // 아니면 HEAD 없음으로 본다
   const scope = scopeIn(root, repo.scope);
   if (scope === undefined) return []; // 고친 범위
-  const inScope = (rel) => scope === null || scope.some((s) => rel === s || rel.startsWith(`${s}/`));
+  const scopeN = scope && scope.map(nfc); // git이 주는 rel과 NFC로 맞춰 비교
+  const inScope = (rel) => scopeN === null || scopeN.some((s) => nfc(rel) === s || nfc(rel).startsWith(`${s}/`));
   const now = logSizes(repo);
   if (now.stash !== pre.stash || now.head < pre.head) return []; // stash·stash pop, 또는 무엇이 붙었는지 모름
   const cands = new Set(Object.keys(files));
