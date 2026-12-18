@@ -42,13 +42,13 @@ function seedVsCode(h) {
 
 const reg = (h, extra = {}) => H.register({ node: NODE, homedir: h, env: ENV, platform: 'darwin', home: orcaHomeOf(h), ...extra });
 
-test('등록하면 Claude Code PostToolUse("Edit|Write|MultiEdit")와 UserPromptSubmit에 우리 항목이 하나씩 생긴다', () => {
+test('등록하면 Claude Code PostToolUse("Edit|Write|MultiEdit")와 UserPromptSubmit에 우리 항목이 matcher마다 하나씩 생긴다', () => {
   const h = homedir();
   const r = reg(h);
   assert.ok(r.every((x) => x.ok));
   const json = read(claudeFile(h));
-  assert.deepEqual(count(json, 'orca-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
-  const post = json.hooks.PostToolUse.find((g) => JSON.stringify(g).includes('orca-live-view'));
+  assert.deepEqual(count(json, 'orca-live-view'), { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 });
+  const post = json.hooks.PostToolUse.find((g) => g.matcher === 'Edit|Write|MultiEdit');
   assert.equal(post.matcher, 'Edit|Write|MultiEdit');
   assert.deepEqual(post.hooks[0], { type: 'command', command: NODE, args: [path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-edit-hook.js')], timeout: 10 });
 });
@@ -70,7 +70,7 @@ test('VS Code 항목(agent-live-view)은 Orca 등록·해제 뒤에도 그대로
   reg(h);
   for (const f of [claudeFile(h), codexFile(h)]) {
     assert.deepEqual(count(read(f), 'agent-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
-    assert.deepEqual(count(read(f), 'orca-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
+    assert.deepEqual(count(read(f), 'orca-live-view'), f === claudeFile(h) ? { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 } : { PostToolUse: 1, UserPromptSubmit: 1 });
   }
   H.unregister({ homedir: h, env: ENV });
   for (const f of [claudeFile(h), codexFile(h)]) {
@@ -85,14 +85,49 @@ test('공유 removeOurs(VS Code 쪽 해제)는 Orca 항목을 지우지 않는�
   reg(h);
   const json = read(claudeFile(h));
   assert.equal(VS.removeOurs(json), 0);
-  assert.deepEqual(count(json, 'orca-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
+  assert.deepEqual(count(json, 'orca-live-view'), { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 });
 });
 
-test('두 번 등록해도 우리 항목은 이벤트마다 하나다', () => {
+test('두 번 등록해도 우리 항목은 이벤트·matcher마다 하나다', () => {
   const h = homedir();
   reg(h);
   reg(h);
-  assert.deepEqual(count(read(claudeFile(h)), 'orca-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
+  assert.deepEqual(count(read(claudeFile(h)), 'orca-live-view'), { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 });
+});
+
+test('등록하면 Claude Code에 Bash 항목 셋(Pre·Post·PostFailure, matcher "Bash")이 생기고 Codex에는 없다', () => {
+  const h = homedir();
+  reg(h);
+  const bashHook = { type: 'command', command: NODE, args: [path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-bash-hook.js')], timeout: 10 };
+  const json = read(claudeFile(h));
+  for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) {
+    const g = json.hooks[ev].filter((x) => x.matcher === 'Bash');
+    assert.equal(g.length, 1, ev);
+    assert.deepEqual(g[0].hooks, [bashHook]);
+  }
+  assert.ok(!JSON.stringify(read(codexFile(h))).includes('orca-bash-hook'));
+});
+
+test('해제하면 PostToolUseFailure 등 Bash 항목도 모두 지운다', () => {
+  const h = homedir();
+  reg(h);
+  H.unregister({ homedir: h, env: ENV });
+  assert.deepEqual(count(read(claudeFile(h)), 'orca-live-view'), {});
+  assert.ok(!JSON.stringify(read(claudeFile(h))).includes('PostToolUseFailure'));
+});
+
+test('status: 예전 등록(Bash 항목 없음)은 outdated, 다시 등록하면 current', () => {
+  const h = homedir();
+  const edit = path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-edit-hook.js');
+  const prompt = path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-prompt-hook.js');
+  fs.writeFileSync(claudeFile(h), JSON.stringify({ hooks: {
+    PostToolUse: [{ matcher: 'Edit|Write|MultiEdit', hooks: [{ type: 'command', command: NODE, args: [edit], timeout: 10 }] }],
+    UserPromptSubmit: [{ hooks: [{ type: 'command', command: NODE, args: [prompt], timeout: 5 }] }],
+  } }));
+  const st = () => H.status({ homedir: h, env: ENV, home: orcaHomeOf(h) }).find((x) => x.agent === 'Claude Code').state;
+  assert.equal(st(), 'outdated');
+  reg(h);
+  assert.equal(st(), 'current');
 });
 
 test('바꾸기 전 원본을 settings.json.bak으로 남기고 다른 설정은 그대로 둔다', () => {

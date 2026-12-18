@@ -286,15 +286,8 @@
   function renderBanners() {
     bannersEl.textContent = '';
     if (note) banner(note, [], 'note');
-    if (hooksState) {
-      if (!hooksState.length) {
-        banner('Claude Code·Codex 설정 폴더(~/.claude, ~/.codex)를 찾지 못했습니다. 에이전트를 한 번 실행한 뒤 패널을 다시 열어 주세요.');
-      } else if (hooksState.some((h) => h.state !== 'current')) {
-        const broken = hooksState.some((h) => h.state === 'broken');
-        banner(broken ? '훅이 가리키는 Node.js를 찾을 수 없습니다.' : '에이전트 훅이 등록되지 않았습니다. 등록해야 수정이 여기에 보입니다.',
-          [button(broken ? '다시 등록' : '등록', registerHooks)]);
-      }
-    }
+    const hb = hooksState && window.AlvBanners.hookBanner(hooksState);
+    if (hb) banner(hb.text, hb.button ? [button(hb.button, registerHooks)] : []);
     if (fallbackUrl) {
       const input = document.createElement('input');
       input.readOnly = true;

@@ -46,6 +46,7 @@ const script = (destDir, name, platform) => joinFor(platform)(destDir, 'hooks', 
 function handlers(node, destDir, platform = process.platform) {
   const edit = script(destDir, 'orca-edit-hook.js', platform);
   const prompt = script(destDir, 'orca-prompt-hook.js', platform);
+  const bash = script(destDir, 'orca-bash-hook.js', platform);
   const codex = (s, timeout) => {
     const h = { type: 'command', command: `"${node}" "${s}"`, timeout };
     if (platform === 'win32') h.commandWindows = `& "${node}" "${s}"`; // PowerShell은 따옴표 경로 앞에 &가 있어야 실행
@@ -55,6 +56,7 @@ function handlers(node, destDir, platform = process.platform) {
     'Claude Code': {
       edit: { type: 'command', command: node, args: [edit], timeout: 10 },
       prompt: { type: 'command', command: node, args: [prompt], timeout: 5 },
+      bash: { type: 'command', command: node, args: [bash], timeout: 10 }, // Claude Code만: Codex에는 Bash 훅이 없다
     },
     Codex: { edit: codex(edit, 10), prompt: codex(prompt, 5) },
   };
@@ -85,18 +87,39 @@ function addOurs(json, t, h) {
   json.hooks = json.hooks && typeof json.hooks === 'object' ? json.hooks : {};
   (json.hooks.PostToolUse = json.hooks.PostToolUse || []).push({ matcher: t.editMatcher, hooks: [h.edit] });
   (json.hooks.UserPromptSubmit = json.hooks.UserPromptSubmit || []).push({ hooks: [h.prompt] });
+  if (h.bash) for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) (json.hooks[ev] = json.hooks[ev] || []).push({ matcher: 'Bash', hooks: [h.bash] });
   return json;
 }
 
-/** 'none' | 'current' | 'broken'(가리키는 node가 없음) */
-function stateOf(json) {
-  const ours = [];
-  for (const groups of Object.values((json && json.hooks) || {})) {
-    for (const g of Array.isArray(groups) ? groups : []) for (const h of (g && g.hooks) || []) if (isOurs(h)) ours.push(h);
+/** 우리 훅 항목: [{ ev, matcher, h }] */
+function oursOf(json) {
+  const out = [];
+  for (const [ev, groups] of Object.entries((json && json.hooks) || {})) {
+    for (const g of Array.isArray(groups) ? groups : []) {
+      for (const h of (g && g.hooks) || []) if (isOurs(h)) out.push({ ev, matcher: (g && g.matcher) || '', h });
+    }
   }
+  return out;
+}
+
+/** 항목이 실행하는 스크립트의 파일 이름: Claude Code는 args[0], Codex는 command의 두 번째 따옴표 경로 */
+function scriptName(h) {
+  const p = Array.isArray(h.args) ? h.args[0] : (String(h.command).match(/"[^"]*"\s+"([^"]+)"/) || [])[1];
+  return String(p || '').split(/[\\/]/).pop();
+}
+
+/** 우리 항목의 (이벤트, matcher, 스크립트 이름) 묶음: 정렬·중복 없는 글자 목록 */
+const shapeOf = (ours) => [...new Set(ours.map((o) => `${o.ev}|${o.matcher}|${scriptName(o.h)}`))].sort();
+
+/** 'none' | 'current' | 'broken'(가리키는 node가 없음) | 'outdated'(우리 항목은 있으나 지금 등록할 묶음과 다름) */
+function stateOf(json, t) {
+  const ours = oursOf(json);
   if (!ours.length) return 'none';
   const exe = (h) => (Array.isArray(h.args) ? h.command : (String(h.command).match(/^"([^"]+)"/) || [])[1]);
-  return ours.every((h) => { try { return fs.statSync(exe(h)).isFile(); } catch { return false; } }) ? 'current' : 'broken';
+  if (!ours.every(({ h }) => { try { return fs.statSync(exe(h)).isFile(); } catch { return false; } })) return 'broken';
+  // 묶음 비교에는 스크립트 이름만 쓰므로 node 값은 아무거나 된다(폴더 자리에 표시 글자를 넣어 우리 항목으로 알아보게 한다)
+  const want = shapeOf(oursOf(addOurs({}, t, handlers('node', MARK, process.platform)[t.agent])));
+  return shapeOf(ours).join('\n') === want.join('\n') ? 'current' : 'outdated';
 }
 
 /** 설정 파일 읽기: 없으면 {}, 깨졌으면 예외(건드리지 않게) */
@@ -121,7 +144,7 @@ function writeConfig(file, json) {
 /** 설정 폴더가 있는 에이전트마다 등록 상태 */
 function status({ homedir, env } = {}) {
   return targets(homedir, env).filter((t) => fs.existsSync(t.dir)).map((t) => {
-    try { return { ...t, state: stateOf(readConfig(t.file)) }; } catch (e) { return { ...t, state: 'unreadable', error: e.message }; }
+    try { return { ...t, state: stateOf(readConfig(t.file), t) }; } catch (e) { return { ...t, state: 'unreadable', error: e.message }; }
   });
 }
 
