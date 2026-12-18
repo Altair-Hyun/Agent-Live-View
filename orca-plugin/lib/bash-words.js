@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 
 const SEPARATORS = new Set([' ', '\t', '\n', '\r', ';', '&', '|', '>', '<', '(', ')']);
+const MAX_PATHS = 256; // 명령 하나에서 뽑는 경로 수
 
 /**
  * 셸 따옴표를 풀며 낱말로 끊는다. 셸 해석기가 아니라 경로 후보만 찾으면 된다. win32는 \는 경로 구분자라 이스케이프가 아니다.
@@ -87,16 +88,16 @@ function scanWords(command, win32) {
   return words;
 }
 
-/** 명령 글자에 나온 경로를 절대 경로로. 중복 없이 나온 순서. 상대 경로는 cd를 따르지 않고 cwd 기준 */
+/** 명령 글자에 나온 경로를 절대 경로로. 중복 없이 나온 순서, 256개까지. 상대 경로는 cd를 따르지 않고 cwd 기준 */
 function pathsInCommand(command, cwd, { homedir = os.homedir(), platform = process.platform } = {}) {
   const win32 = platform === 'win32';
   const P = win32 ? path.win32 : path.posix;
-  const out = [];
+  const out = new Set();
   for (const { w: word, redir } of scanWords(String(command || ''), win32)) {
+    if (out.size >= MAX_PATHS) break;
     let w = word;
     if (redir && !/[$`*?[]/.test(w) && !w.startsWith('-')) { // 리다이렉트 대상은 /가 없어도 경로
-      const abs = P.resolve(cwd, w);
-      if (!out.includes(abs)) out.push(abs);
+      out.add(P.resolve(cwd, w));
       continue;
     }
     if (w.startsWith('-')) {
@@ -120,9 +121,9 @@ function pathsInCommand(command, cwd, { homedir = os.homedir(), platform = proce
       if (!looksLikePath) continue;
       abs = P.resolve(cwd, x);
     }
-    if (!out.includes(abs)) out.push(abs);
+    out.add(abs);
   }
-  return out;
+  return [...out];
 }
 
 /**
@@ -132,14 +133,24 @@ function pathsInCommand(command, cwd, { homedir = os.homedir(), platform = proce
 function bareWordsInCommand(command, cwd, { platform = process.platform } = {}) {
   const win32 = platform === 'win32';
   const P = win32 ? path.win32 : path.posix;
-  const out = [];
+  const out = new Set();
   for (const { w, redir } of scanWords(String(command || ''), win32)) {
     if (redir || w.startsWith('-') || w === '.' || w === '..') continue;
     if (/[\\/=:$`*?[\]{}!~#<>|&;()"'\s]/.test(w)) continue;
-    const abs = P.resolve(cwd, w);
-    if (!out.includes(abs)) out.push(abs);
+    out.add(P.resolve(cwd, w));
   }
-  return out;
+  return [...out];
 }
 
-module.exports = { scanWords, pathsInCommand, bareWordsInCommand };
+/**
+ * 네트워크 경로인가. 이런 경로는 stat만 해도 그 서버에 접속한다(Windows는 SMB로 사용자의 NTLM 자격 증명을 보내고,
+ * macOS는 /net이 autofs로 그 호스트에 붙는다). 사용자가 승인하기 전의 명령 글자에서 나온 경로는 건드리지 않는다.
+ * win32: \\서버\공유, \\?\UNC\…, //서버/공유처럼 \\·//로 시작하는 것 모두(\\.\ 장치·\\?\ 긴 경로 꼴도 함께 뺀다).
+ * posix: /net, /Network 아래(대소문자 무시: macOS 기본 파일 시스템은 가리지 않는다)
+ */
+function networkPath(p, platform = process.platform) {
+  const s = String(p);
+  return platform === 'win32' ? /^[\\/]{2}/.test(s) : /^\/(net|network)(\/|$)/i.test(s);
+}
+
+module.exports = { scanWords, pathsInCommand, bareWordsInCommand, networkPath };
