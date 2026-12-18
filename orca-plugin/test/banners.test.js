@@ -46,7 +46,7 @@ async function panelBanners(withBanners) {
     window, console, Date, Math, JSON, Promise, Set, Map, Array, String, Number,
     document: {
       getElementById: (id) => (els[id] = els[id] || fakeEl()), createElement: (t) => fakeEl(t),
-      createTextNode: (t) => ({ textContent: t }), documentElement: { style: { setProperty() {} } },
+      createTextNode: (t) => ({ textContent: t }), documentElement: { style: { setProperty() {} } }, addEventListener() {},
     },
     requestAnimationFrame: () => 0, setInterval: () => 0, setTimeout: () => 0, clearTimeout: () => {},
     performance: { now: () => 0 }, navigator: {},

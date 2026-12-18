@@ -8,7 +8,14 @@
 <body>
 <div id="app">
   <div id="banners"></div>
-  <div id="tabs" role="tablist" aria-label="이번 요청에서 고친 파일"></div>
+  <div id="tabbar" hidden>
+    <div id="tabs" role="tablist" aria-label="이번 요청에서 고친 파일"></div>
+    <button id="more" type="button" hidden aria-haspopup="listbox" aria-expanded="false" title="이번 요청에서 고친 파일 전체"></button>
+    <div id="filemenu" hidden>
+      <input id="filefind" type="text" placeholder="파일 이름으로 찾기" aria-label="파일 이름으로 찾기" autocomplete="off" spellcheck="false">
+      <div id="filelist" role="listbox" aria-label="고친 파일"></div>
+    </div>
+  </div>
   <div id="view" tabindex="-1">
     <div id="canvas"></div>
     <div id="empty">대기 중 · 에이전트가 파일을 고치면 여기서 한 글자씩 다시 보여 줍니다</div>
