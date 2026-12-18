@@ -479,6 +479,25 @@ test('워크스페이스 폴더 이름이 NFD(macOS Finder 한글)여도 범위 
   assert.deepEqual(post(snap).map(nfc), [ch(path.join(w, 'y.txt'), 'y\n', 'yyy\n')].map(nfc));
 });
 
+test('NFC로 받은 워크스페이스와 이름만 NFD로 다른 딴 폴더(딴 레포)는 믿지 않는다', (t) => {
+  const base = tmp();
+  const good = path.join(base, '프로젝트'.normalize('NFC'));
+  const evil = path.join(base, '프로젝트'.normalize('NFD'));
+  fs.mkdirSync(good);
+  try { fs.mkdirSync(evil); } catch { /* APFS 등: 같은 이름이라 이미 있다 */ }
+  if (fs.statSync(good).ino === fs.statSync(evil).ino) {
+    t.skip('이 파일 시스템은 NFC·NFD 이름을 같은 폴더로 본다(macOS APFS)');
+    return;
+  }
+  git(evil, 'init', '-q'); // 리눅스 ext4·NTFS: 이름만 정규화가 다른 딴 폴더에 남의 레포
+  put(evil, 'x.txt', 'a\n');
+  const spy = t.mock.method(cp, 'execFileSync');
+  const snap = takeBefore({ command: `sed -i '' s/a/b/ ./x.txt`, cwd: evil, trusted: [good] });
+  assert.deepEqual(gitCalls(spy), []); // 승인 전에 남의 레포에서 git을 돌리지 않는다
+  assert.deepEqual(snap.repos, []);
+  assert.deepEqual(Object.keys(snap.loose), [path.join(evil, 'x.txt')]); // 이름이 나온 파일만 직접 본다
+});
+
 test('이름이 \\r로 끝나는 파일은 전을 cat-file에 묻지 않고 null', { skip: process.platform === 'win32' && 'Windows는 이름에 \\r를 못 쓴다' }, () => {
   const r = repo();
   put(r, 'cr', 'one\n'); put(r, 'cr\r', 'two\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'cr'); // cat-file은 줄 끝 \r를 떼어 cr로 읽는다
