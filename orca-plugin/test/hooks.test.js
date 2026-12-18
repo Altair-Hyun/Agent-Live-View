@@ -401,14 +401,47 @@ test('복사한 훅 폴더(installHookFiles)에서 수정·질문 훅이 그대�
   } finally { stop(); }
 });
 
-test('복사한 훅 폴더에 모듈 일부가 없어도(지운 도중 등) 수정·질문 훅은 출력 없이 exit 0', () => {
+test('복사한 훅 폴더에 모듈 일부가 없어도(지운 도중 등) 수정·질문·Bash 훅은 출력 없이 exit 0', () => {
   const dest = path.join(tmp('alv-oh-'), 'hooks');
   fs.mkdirSync(path.join(dest, 'hooks'), { recursive: true });
-  for (const f of ['orca-edit-hook.js', 'orca-prompt-hook.js']) fs.copyFileSync(path.join(HOOKS, f), path.join(dest, 'hooks', f)); // lib/·shared/ 없음
-  for (const f of ['orca-edit-hook.js', 'orca-prompt-hook.js']) {
-    const r = spawnSync(process.execPath, [path.join(dest, 'hooks', f)], { input: JSON.stringify({ cwd: '/tmp', prompt: '2번', tool_name: 'Edit' }), env: { ...process.env, ...ORCA }, encoding: 'utf8' });
+  const hooks = ['orca-edit-hook.js', 'orca-prompt-hook.js', 'orca-bash-hook.js'];
+  for (const f of hooks) fs.copyFileSync(path.join(HOOKS, f), path.join(dest, 'hooks', f)); // lib/·shared/ 없음
+  const input = { cwd: '/tmp', prompt: '2번', tool_name: 'Edit' };
+  for (const f of hooks) {
+    const i = f === 'orca-bash-hook.js' ? bashInput('PreToolUse', '/tmp', 'ls') : input;
+    const r = spawnSync(process.execPath, [path.join(dest, 'hooks', f)], { input: JSON.stringify(i), env: { ...process.env, ...ORCA }, encoding: 'utf8' });
     assert.equal(r.status, 0, f);
     assert.equal(r.stdout, '', f);
     assert.equal(r.stderr, '', f);
   }
+  // lib/home.js만 있고 나머지가 없어도 같다
+  fs.mkdirSync(path.join(dest, 'lib'));
+  fs.copyFileSync(path.join(HOOKS, '..', 'lib', 'home.js'), path.join(dest, 'lib', 'home.js'));
+  const r = spawnSync(process.execPath, [path.join(dest, 'hooks', 'orca-bash-hook.js')], { input: JSON.stringify(bashInput('PreToolUse', '/tmp', 'ls')), env: { ...process.env, ...ORCA }, encoding: 'utf8' });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+});
+
+test('Bash 훅: Orca 밖·끔·Bash가 아닌 입력이면 무거운 모듈(bash-edits·shared·수정 훅)을 읽지 않는다', () => {
+  const home = tmp('alv-bh-');
+  const stop = markAlive(home);
+  const rec = path.join(tmp('alv-rec-'), 'recorder.js');
+  const out = path.join(path.dirname(rec), 'loaded.json');
+  fs.writeFileSync(rec, `process.on('exit', () => require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(require.cache))));\n`);
+  const heavy = (list) => list.map((f) => path.relative(path.join(HOOKS, '..'), f).split(path.sep).join('/'))
+    .filter((f) => /^(lib\/bash-(edits|words)\.js|shared\/.*|hooks\/orca-edit-hook\.js)$/.test(f)).map((f) => path.basename(f));
+  const loaded = (input, env) => {
+    fs.rmSync(out, { force: true });
+    const base = { ...process.env }; // run()은 인자를 스크립트 뒤에 붙이므로 -r을 앞에 두려고 직접 띄운다
+    for (const k of ['ORCA_APP_VERSION', 'CLAUDE_CODE_ENTRYPOINT', 'AGENT_LIVE_VIEW_HOME', 'ORCA_LIVE_VIEW_HOME', 'AGENT_LIVE_VIEW_DISABLE']) delete base[k];
+    const p = spawnSync(process.execPath, ['-r', rec, path.join(HOOKS, 'orca-bash-hook.js')], { input: JSON.stringify(input), env: { ...base, ORCA_LIVE_VIEW_HOME: home, ...env }, encoding: 'utf8' });
+    assert.deepEqual([p.status, p.stdout, p.stderr], [0, '', '']);
+    return JSON.parse(fs.readFileSync(out, 'utf8'));
+  };
+  try {
+    const bash = bashInput('PreToolUse', home, 'ls');
+    assert.deepEqual(heavy(loaded(bash, {})), [], 'Orca 밖');
+    assert.deepEqual(heavy(loaded(bash, { ...ORCA, AGENT_LIVE_VIEW_DISABLE: '1' })), [], '끔');
+    assert.deepEqual(heavy(loaded({ ...bash, tool_name: 'Read' }, ORCA)), [], 'Bash 아님');
+    assert.ok(heavy(loaded(bash, ORCA)).includes('bash-edits.js'), 'Orca 에이전트의 Bash면 읽는다');
+  } finally { stop(); }
 });

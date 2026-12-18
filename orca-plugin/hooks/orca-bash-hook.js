@@ -10,15 +10,20 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-// 함께 복사된 모듈을 읽는다. 일부가 없으면(지우는 도중 등) 아무것도 하지 않는다
-let mods = null;
-try {
-  mods = {
-    ...require('../lib/home'), ...require('../lib/bash-edits'),
-    ...require('../shared/lib/marks'), ...require('../shared/lib/devserver'),
-    ...require('./orca-edit-hook'),
-  };
-} catch { mods = null; }
+// 함께 복사된 모듈을 읽는다. 일부가 없으면(지우는 도중 등) 아무것도 하지 않는다.
+// 이 훅은 전역 설정에 있어 Orca 밖 세션의 Bash마다도 돈다: 가벼운 lib/home.js만 먼저 읽고(Orca 에이전트인지 보는 데),
+// 나머지(git 비교·shared)는 Orca 에이전트의 Bash일 때만 읽는다
+let homeLib = null;
+try { homeLib = require('../lib/home'); } catch { homeLib = null; }
+let mods; // undefined: 아직 안 읽음, null: 없음
+function load() {
+  if (mods === undefined) {
+    try {
+      mods = { ...homeLib, ...require('../lib/bash-edits'), ...require('../shared/lib/marks'), ...require('../shared/lib/devserver') };
+    } catch { mods = null; }
+  }
+  return mods;
+}
 
 const STALE_MS = 10 * 60 * 1000; // 남은 스냅숏을 지우는 나이
 const DEV_SERVER_MS = 3000; // 개발 서버 찾기 상한: 느린 lsof 때문에 훅 제한(10초)을 넘겨 이벤트를 잃지 않게
@@ -59,10 +64,10 @@ function sweep(dir, now) {
 
 /** 훅 입력 → 쓴 파일 경로들(Pre: 스냅숏 하나, Post: 이벤트들, 그 밖: []) */
 async function handle(input, { env = process.env, home, now = Date.now, findServer, serverMs = DEV_SERVER_MS } = {}) {
-  if (!mods || !input) return [];
-  const { orcaHome, isOrcaAgent, inboxDir, bashDir, orcaIds, extensionRunning, writeJsonAtomic, projectRoot,
+  if (!homeLib || !input || env.AGENT_LIVE_VIEW_DISABLE || !homeLib.isOrcaAgent(env) || input.tool_name !== 'Bash') return [];
+  if (!load()) return [];
+  const { orcaHome, inboxDir, bashDir, orcaIds, extensionRunning, writeJsonAtomic, projectRoot,
     findDevServer, UI_FILE_RE, takeBefore, findChanges, eventName } = mods;
-  if (env.AGENT_LIVE_VIEW_DISABLE || !isOrcaAgent(env) || input.tool_name !== 'Bash') return [];
   const dir = home || orcaHome(env);
   if (!extensionRunning(dir)) return [];
   const command = String((input.tool_input && input.tool_input.command) || '');

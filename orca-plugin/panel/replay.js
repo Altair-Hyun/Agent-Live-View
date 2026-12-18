@@ -294,7 +294,7 @@
   function renderBanners() {
     bannersEl.textContent = '';
     if (note) banner(note, [], 'note');
-    const hb = hooksState && window.AlvBanners.hookBanner(hooksState);
+    const hb = hooksState && window.AlvBanners ? window.AlvBanners.hookBanner(hooksState) : null; // banners.js를 못 읽었으면 이 안내만 뺀다
     if (hb) banner(hb.text, hb.button ? [button(hb.button, registerHooks)] : []);
     if (fallbackUrl) {
       const input = document.createElement('input');

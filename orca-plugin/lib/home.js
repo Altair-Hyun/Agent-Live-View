@@ -27,9 +27,12 @@ const inboxDir = (home) => path.join(home, 'inbox');
 
 const bashDir = (home) => path.join(home, 'bash');
 
+/** 전달 폴더의 이벤트 파일 이름: 시간 순으로 정렬되게 13자리 밀리초-프로세스-난수 (VS Code 버전과 같은 형식) */
+const eventName = (ts) => `${String(ts).padStart(13, '0')}-${process.pid}-${Math.floor(Math.random() * 1e6)}.json`;
+
 /** Orca가 에이전트에 심어 준 식별자: 채팅은 세션 ID, 터미널은 칸 키. 없으면 null */
 function orcaIds(env) {
   return { session: (env && env.ORCA_AGENT_SESSION_ID) || null, pane: (env && env.ORCA_PANE_KEY) || null };
 }
 
-module.exports = { orcaHome, useOrcaHome, isOrcaAgent, inboxDir, bashDir, orcaIds };
+module.exports = { orcaHome, useOrcaHome, isOrcaAgent, inboxDir, bashDir, orcaIds, eventName };
