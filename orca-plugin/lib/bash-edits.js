@@ -327,14 +327,19 @@ function touched(abs, pre) {
 
 const snapText = (pre) => (pre.exists ? (typeof pre.text === 'string' ? pre.text : null) : ''); // 그때 없던 파일은 ''
 const lf = (s) => s.replace(/\r\n/g, '\n');
+// Git LFS 포인터 글: HEAD의 blob이 이것이면 작업 폴더의 실제 내용과 비교해도 의미가 없다
+const LFS_POINTER = 'version https://git-lfs.github.com/spec/v1';
 
-/** { file, before, after }. 전·후에 NUL이 있거나(바이너리) 줄 끝(CRLF·LF)만 다르면 null. 싣는 내용은 읽은 그대로 */
+/**
+ * { file, before, after }. 전·후에 NUL이 있거나(바이너리) 줄 끝(CRLF·LF)만 다르면 null. 싣는 내용은 읽은 그대로.
+ * 전이 LFS 포인터면 전을 모름(null)으로 낸다(워커가 결과만 보여 준다)
+ */
 function pair(abs, before) {
   let after;
   try { after = fs.readFileSync(abs, 'utf8'); } catch { return null; }
   if (after.includes('\0') || before?.includes('\0')) return null;
   if (before !== null && lf(before) === lf(after)) return null;
-  return { file: abs, before, after };
+  return { file: abs, before: before?.startsWith(LFS_POINTER) ? null : before, after };
 }
 
 /**
