@@ -20,7 +20,7 @@ const { pickWorkspace, matchFocus } = require('./lib/workspaces.js');
 const { createProxies } = require('./lib/proxies.js');
 const { readSettings } = require('./lib/settings.js');
 const { createProxy } = require('./shared/lib/proxy.js');
-const { markAlive, savePrefs, loadMarks } = require('./shared/lib/marks.js');
+const { markAlive, savePrefs, loadMarks, writeJsonAtomic } = require('./shared/lib/marks.js');
 const { findNode } = require('./shared/lib/hooks-setup.js');
 
 const PLUGIN_KEY = 'local.agent-live-view'; // 폴더에서 설치한 플러그인의 키(2026-12-16 확인)
@@ -72,6 +72,8 @@ export default function activate(orca) {
     try { rows = (await orca.host.call('workspace.list', {})).workspaces || []; } catch (e) { log(`workspace.list 실패: ${e.message}`); }
     rows = rows.filter((w) => w && w.path && (w.hostId === 'local' || w.hostId == null)).map((w) => ({ ...w, real: realp(w.path) }));
     st.listCache = { at: now, rows };
+    // Bash 훅이 어느 레포를 믿을지 알도록 실제 경로 목록을 남긴다(훅은 Orca에 물을 수 없다)
+    try { writeJsonAtomic(path.join(home, 'workspaces.json'), { v: 1, paths: [...new Set(rows.map((w) => w.real))] }); } catch (e) { log(`workspaces.json 쓰기 실패: ${e.message}`); }
     return rows;
   }
   /** 파일을 담는 워크스페이스(가장 긴 경로). git 하위 폴더·git이 아닌 폴더 워크스페이스도 된다 */
@@ -210,6 +212,7 @@ export default function activate(orca) {
   st.interval = setInterval(tick, SCAN_MS);
 
   idle();
+  workspaces().catch(() => {}); // 켜질 때 한 번 읽어 workspaces.json을 남긴다
   log(`시작: ${inbox} 감시`);
   return loadSettings().then(() => { pipeline.pruneHistory(null); tick(); });
 }
