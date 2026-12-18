@@ -147,16 +147,27 @@ const isDir = (p) => Boolean(statOf(p)?.isDirectory());
 function realDir(dir) {
   try { return fs.realpathSync.native(dir); } catch { return dir; }
 }
-// 경로 비교는 NFC로 맞춰서 한다: macOS는 Finder가 만든 한글 이름을 NFD로 두지만 git은 NFC로 준다. 읽고 내는 경로는 그대로 둔다
+// 경로 비교: 믿음 판단(within)은 글자 그대로, git 출력과 맞출 때만(insideNfc·범위) NFC로 맞춘다. macOS는 Finder가 만든
+// 한글 이름을 NFD로 두지만 git은 NFC로 준다. 읽고 내는 경로는 그대로 둔다
 const nfc = (s) => s.normalize('NFC');
-const relOf = (root, p) => path.relative(nfc(root), nfc(p));
-function inside(root, p) {
-  const rel = relOf(root, p);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+const relIn = (rel) => rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+const inside = (root, p) => relIn(path.relative(root, p));
+const insideNfc = (root, p) => relIn(path.relative(nfc(root), nfc(p)));
+const segs = (p) => { const r = path.resolve(p); return r.slice(path.parse(r).root.length).split(path.sep).filter(Boolean); };
+function sameDir(a, b) { // 디스크에서 같은 폴더인가(dev·ino). 못 보면 아니다
+  try { const [x, y] = [a, b].map((p) => fs.statSync(p, { bigint: true })); return x.ino !== 0n && x.dev === y.dev && x.ino === y.ino; }
+  catch { return false; }
 }
-/** root 아래 p에서 root 쪽으로 올라가며 .git이 또 있으면(안에 따로 놓인 레포) true */
+/** 믿음 판단용 root ⊇ p: 글자 그대로. NFC로만 맞으면 p의 앞부분이 디스크에서 root와 같은 폴더일 때만(NFD를 가리는 FS에선 딴 폴더) */
+function within(root, p) {
+  if (inside(root, p)) return true;
+  if (!insideNfc(root, p)) return false;
+  return sameDir(path.join(path.parse(path.resolve(p)).root, ...segs(p).slice(0, segs(root).length)), root);
+}
+/** root 안의 p에서 root 쪽으로 올라가며 .git이 또 있으면(안에 따로 놓인 레포) true */
 function nestedGit(root, p) {
-  for (let d = p; inside(root, d) && relOf(root, d) !== ''; d = path.dirname(d)) {
+  let d = p;
+  for (let n = segs(p).length - segs(root).length; n > 0; n--, d = path.dirname(d)) {
     if (statOf(path.join(d, '.git'))) return true;
   }
   return false;
@@ -235,18 +246,20 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
     const known = []; // 찾은 최상위 { root, ok, scope }. 믿지 않는 레포도 적어 두어 그 안에서 git을 다시 부르지 않는다
     const notRepo = new Set();
     const loose = [];
-    const covers = (k, real) => k.ok && (k.scope === null || k.scope.some((s) => inside(path.join(k.root, s), real)));
+    // 범위(NFC, git이 주는 꼴) 안인가: 무엇을 잡을지 정할 뿐 믿음 판단은 아니라 NFC로 맞춘다
+    const covers = (k, real) => k.ok && (k.scope === null || k.scope.some((s) => insideNfc(path.join(k.root, s), real)));
     const inTrustedRepo = (dir) => { // 믿는 레포의 범위 안이면 true
       const real = realDir(dir);
-      const hit = known.find((k) => inside(k.root, real) && !nestedGit(k.root, real));
+      const hit = known.find((k) => within(k.root, real) && !nestedGit(k.root, real));
       if (hit) return covers(hit, real);
       // 6개를 넘는 레포의 파일도 loose로 직접 본다
-      if (notRepo.has(real) || found.length >= MAX_REPOS || !spaces.some((w) => inside(w, real))) return false;
+      if (notRepo.has(real) || found.length >= MAX_REPOS || !spaces.some((w) => within(w, real))) return false;
       const repo = findRepo(real);
       if (!repo) { notRepo.add(real); return false; }
       let k = known.find((x) => x.root === repo.root);
       if (!k) {
-        const rels = spaces.filter((w) => inside(repo.root, w)).map((w) => relOf(repo.root, w).split(path.sep).join('/')); // NFC
+        const rels = spaces.filter((w) => within(repo.root, w)) // 범위는 git 출력과 맞추려고 NFC로
+          .map((w) => path.relative(nfc(repo.root), nfc(w)).split(path.sep).join('/'));
         k = { root: repo.root, ok: rels.length > 0, scope: rels.includes('') ? null : [...new Set(rels)].sort() };
         known.push(k);
         if (k.ok) found.push({ ...repo, scope: k.scope });
