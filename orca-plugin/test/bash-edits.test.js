@@ -682,6 +682,17 @@ test('C1: 명령 전 status가 2,000개를 넘는 레포는 tooBig — 스냅숏
   assert.deepEqual(post(takeBefore({ command: 'ls', cwd: r, trusted: [r] })), []); // 다음 명령도 3,000개를 새 파일로 내지 않는다
 });
 
+test('C1: tooBig 레포에서도 git 명령이 돌았으면 그 레포 안의 이름이 나온 파일(loose)은 빠진다', () => {
+  const r = repo(); const d = tmp();
+  fs.mkdirSync(path.join(r, 'junk'));
+  for (let i = 0; i < 2001; i++) put(r, `junk/u${i}.txt`, 'u\n');
+  put(d, 'o.txt', 'o\n');
+  const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt "${path.join(d, 'o.txt')}" && git checkout -b x`, cwd: r, trusted: [r] });
+  assert.equal(snap.repos[0].tooBig, true);
+  put(r, 'a.txt', 'bb\n'); put(d, 'o.txt', 'oo\n'); git(r, 'checkout', '-qb', 'x');
+  assert.deepEqual(post(snap), [ch(path.join(d, 'o.txt'), 'o\n', 'oo\n')]); // 레포 밖 파일은 남는다
+});
+
 test('I1: git은 모두 시간 제한(3초, cat-file 5초)과 SIGKILL로 부른다', (t) => {
   const r = repo();
   const spy = t.mock.method(cp, 'execFileSync');
