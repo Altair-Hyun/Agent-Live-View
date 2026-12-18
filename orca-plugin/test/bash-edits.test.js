@@ -604,3 +604,23 @@ test('changesAfter의 trusted: 워크스페이스가 레포 하위 폴더여도 
   assert.deepEqual(changesAfter(snap, { trusted: [w] }), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n')]);
   assert.deepEqual(changesAfter(snap, { trusted: [`${r}-other`] }), []); // 이름이 r로 시작할 뿐인 옆 폴더
 });
+
+test('pathsInCommand: /가 없어도 리다이렉트 대상은 경로, 2>&1·>&2는 아니다', () => {
+  assert.deepEqual(pathsInCommand('echo b > a.txt; sed -i s/a/z/ a.txt; cat > notes.md <<EOF', '/w/ws1', O), ['/w/ws1/a.txt', '/w/ws1/s/a/z', '/w/ws1/notes.md']);
+  assert.deepEqual(pathsInCommand('ls 2>&1 >&2 1>>out.log 2>err.log &>all.log <in.txt >|f.txt', '/w', O), ['/w/out.log', '/w/err.log', '/w/all.log', '/w/in.txt', '/w/f.txt']);
+  assert.deepEqual(pathsInCommand('diff <(sort a) b', '/w', O), []);
+});
+
+test('takeBefore: 믿는 레포 밖 cwd에서 새 파일(>)·기존 파일 이름(sed)·heredoc 대상을 loose로 잡는다', () => {
+  const d = tmp();
+  put(d, 'b.txt', 'old\n');
+  const snap = takeBefore({ command: 'echo b > a.txt; sed -i s/o/z/ b.txt; cat > notes.md <<EOF\nx\nEOF\nls 2>&1', cwd: d, trusted: [] });
+  assert.deepEqual(Object.keys(snap.loose).map((p) => path.basename(p)).sort(), ['a.txt', 'b.txt', 'notes.md']);
+  assert.equal(snap.loose[path.join(d, 'a.txt')].exists, false);
+});
+
+test('takeBefore: 믿는 레포 안 cwd에서는 맨 이름을 따로 loose로 보지 않는다', () => {
+  const r = repo();
+  const snap = takeBefore({ command: 'sed -i s/a/z/ a.txt', cwd: r, trusted: [r] });
+  assert.deepEqual(snap.loose, {});
+});

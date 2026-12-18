@@ -59,6 +59,7 @@ test('켜지면 상태 표시줄을 갱신하고, 워커가 살아 있다는 표
 });
 
 test('켜지면 workspaces.json에 워크스페이스 실제 경로를 쓴다', async () => {
+  fs.rmSync(path.join(home, 'workspaces.json'), { force: true }); // 앞선 테스트가 남긴 것에 기대지 않는다
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alv-ws-'));
   const host = mockHost({ results: { 'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'd', project: null, projectId: null, path: dir, branch: 'main', hostId: 'local' }], truncated: false } }, settings: {} });
   const w = await mountWorker(worker, { host });
@@ -66,6 +67,38 @@ test('켜지면 workspaces.json에 워크스페이스 실제 경로를 쓴다', 
     const j = await until(() => { try { return JSON.parse(fs.readFileSync(path.join(home, 'workspaces.json'), 'utf8')); } catch { return null; } });
     assert.deepEqual(j, { v: 1, paths: [fs.realpathSync(dir)] });
   } finally { await w.deactivate(); }
+});
+
+test('workspace.list가 실패하면 workspaces.json을 덮어쓰지 않고, 빈 목록이 성공이면 쓴다', async () => {
+  const f = path.join(home, 'workspaces.json');
+  fs.writeFileSync(f, JSON.stringify({ v: 1, paths: ['/keep/me'] }));
+  const bad = mockHost({ results: {}, settings: {} });
+  const w1 = await mountWorker(worker, { host: bad });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { v: 1, paths: ['/keep/me'] });
+  } finally { await w1.deactivate(); }
+  const w2 = await mount(); // 빈 목록 성공
+  try {
+    await until(() => JSON.parse(fs.readFileSync(f, 'utf8')).paths.length === 0);
+  } finally { await w2.deactivate(); }
+});
+
+test('켜질 때 오래된 Bash 스냅숏(10분 넘은 json)과 남은 tmp는 지우고 새것은 둔다', async () => {
+  const dir = path.join(home, 'bash');
+  fs.mkdirSync(dir, { recursive: true });
+  const old = path.join(dir, 'old.json');
+  const fresh = path.join(dir, 'fresh.json');
+  const tmpf = path.join(dir, 'x.json.123.tmp');
+  for (const f of [old, fresh, tmpf]) fs.writeFileSync(f, '{}');
+  const t = new Date(Date.now() - 11 * 60 * 1000);
+  fs.utimesSync(old, t, t);
+  const w = await mount();
+  try {
+    assert.equal(fs.existsSync(old), false);
+    assert.equal(fs.existsSync(tmpf), false);
+    assert.equal(fs.existsSync(fresh), true);
+  } finally { fs.rmSync(fresh, { force: true }); await w.deactivate(); }
 });
 
 test("request('panel.hello')는 지금 요청의 재생(빈 목록)과 훅 상태를 돌려준다", async () => {

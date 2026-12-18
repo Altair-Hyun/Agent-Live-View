@@ -16,12 +16,18 @@ const SEPARATORS = new Set([' ', '\t', '\n', '\r', ';', '&', '|', '>', '<', '(',
 
 /** 셸 따옴표를 풀며 낱말로 끊는다. 셸 해석기가 아니라 경로 후보만 찾으면 된다. win32는 \는 경로 구분자라 이스케이프가 아니다 */
 function splitWords(command, win32) {
+  return scanWords(command, win32).map((x) => x.w);
+}
+
+/** splitWords와 같되 낱말마다 { w, redir }: redir은 >·>>·>|·&>·<(앞의 fd 번호 포함) 뒤에 온 대상. >&2·2>&1 같은 복제는 대상이 아니다 */
+function scanWords(command, win32) {
   const words = [];
+  let pending = false; // 방금 리다이렉트 연산자를 봤다: 다음 낱말이 그 대상
   let cur = '';
   let has = false; // '' 같은 빈 따옴표도 낱말로 센다(나중에 빈 글자라 걸러진다)
   let quote = null;
   const heredocs = []; // 같은 줄에서 연 heredoc들 { delim, dash }. 줄이 끝나면 본문을 건너뛴다
-  const flush = () => { if (has && cur) words.push(cur); cur = ''; has = false; };
+  const flush = () => { if (has && cur) { words.push({ w: cur, redir: pending }); pending = false; } cur = ''; has = false; };
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
     if (quote === "'") {
@@ -50,6 +56,22 @@ function splitWords(command, win32) {
       }
       if (delim) heredocs.push({ delim, dash });
       i = j - 1;
+    } else if (c === '>' || c === '<') {
+      if (/^\d+$/.test(cur) && cur) { cur = ''; has = false; } // 2> 의 2: fd 번호는 낱말이 아니다
+      flush();
+      let j = i + 1;
+      if (c === '>' && (command[j] === '>' || command[j] === '|')) j++;
+      const dup = command[j] === '&' && /[\d-]/.test(command[j + 1] || ''); // >&2, 2>&1, >&-
+      if (dup) {
+        j++;
+        while (/[\d-]/.test(command[j] || '')) j++;
+        pending = false;
+      } else {
+        let k = j;
+        while (command[k] === ' ' || command[k] === '\t') k++;
+        pending = command[k] !== '(' && k < command.length; // <(…)·>(…)는 프로세스 치환
+      }
+      i = j - 1;
     } else if (c === '\n' && heredocs.length) {
       flush();
       let pos = i + 1;
@@ -66,6 +88,7 @@ function splitWords(command, win32) {
       i = pos - 1;
     } else if (SEPARATORS.has(c)) {
       flush();
+      if (c !== ' ' && c !== '\t') pending = false;
     } else {
       cur += c; has = true;
     }
@@ -79,7 +102,13 @@ function pathsInCommand(command, cwd, { homedir = os.homedir(), platform = proce
   const win32 = platform === 'win32';
   const P = win32 ? path.win32 : path.posix;
   const out = [];
-  for (let w of splitWords(String(command || ''), win32)) {
+  for (const { w: word, redir } of scanWords(String(command || ''), win32)) {
+    let w = word;
+    if (redir && !/[$`*?[]/.test(w) && !w.startsWith('-')) { // 리다이렉트 대상은 /가 없어도 경로
+      const abs = P.resolve(cwd, w);
+      if (!out.includes(abs)) out.push(abs);
+      continue;
+    }
     if (w.startsWith('-')) {
       const eq = w.indexOf('=');
       if (eq < 0) continue;
@@ -101,6 +130,23 @@ function pathsInCommand(command, cwd, { homedir = os.homedir(), platform = proce
       if (!looksLikePath) continue;
       abs = P.resolve(cwd, x);
     }
+    if (!out.includes(abs)) out.push(abs);
+  }
+  return out;
+}
+
+/**
+ * /가 없는 맨 낱말(옵션·대입·글롭·셸 기호가 든 것과 리다이렉트 대상은 뺀다)을 cwd 기준 절대 경로로.
+ * 믿는 레포 밖에서 `sed -i s/a/z/ b.txt`의 b.txt 같은 파일을 찾는 후보(실제 파일인지는 부르는 쪽이 본다)
+ */
+function bareWordsInCommand(command, cwd, { platform = process.platform } = {}) {
+  const win32 = platform === 'win32';
+  const P = win32 ? path.win32 : path.posix;
+  const out = [];
+  for (const { w, redir } of scanWords(String(command || ''), win32)) {
+    if (redir || w.startsWith('-') || w === '.' || w === '..') continue;
+    if (/[\\/=:$`*?[\]{}!~#<>|&;()"'\s]/.test(w)) continue;
+    const abs = P.resolve(cwd, w);
     if (!out.includes(abs)) out.push(abs);
   }
   return out;
@@ -280,12 +326,18 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
       }
       return covers(k, real);
     };
-    if (typeof cwd === 'string' && isDir(cwd)) inTrustedRepo(cwd);
+    const cwdCovered = typeof cwd === 'string' && isDir(cwd) ? inTrustedRepo(cwd) : false;
     let paths = [];
     try { paths = pathsInCommand(command, cwd, { homedir, platform }); } catch { /* cwd가 이상하면 경로 없이 */ }
     for (const p of paths) {
       const dir = isDir(p) ? p : isDir(path.dirname(p)) ? path.dirname(p) : null; // 둘 다 없으면 sed 식 같은 헛것
       if (dir && !inTrustedRepo(dir) && dir !== p) loose.push(p);
+    }
+    // 믿는 레포 밖 cwd의 맨 파일 이름(b.txt): 지금 있는 파일이면 loose로. 레포 안이면 git이 이미 본다
+    if (!cwdCovered && typeof cwd === 'string' && isDir(cwd)) {
+      let bare = [];
+      try { bare = bareWordsInCommand(command, cwd, { platform }).slice(0, 64); } catch { /* 없는 셈 */ }
+      for (const p of bare) if (!loose.includes(p) && statOf(p)?.isFile()) loose.push(p);
     }
     const budget = { left: MAX_TOTAL_BYTES };
     for (const repo of found) {
@@ -443,5 +495,5 @@ function changesAfter(snap, { trusted } = {}) {
   return out;
 }
 
-module.exports = { pathsInCommand, classifyReflog, takeBefore, changesAfter, MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
+module.exports = { pathsInCommand, bareWordsInCommand, classifyReflog, takeBefore, changesAfter, MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
   _within: within }; // _within은 테스트용(win32 경로를 다른 OS에서도 본다)

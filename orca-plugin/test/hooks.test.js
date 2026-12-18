@@ -5,10 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFileSync } = require('child_process');
 const { writeEvent } = require('../hooks/orca-edit-hook');
 const { handle } = require('../hooks/orca-bash-hook');
-const { execFileSync } = require('child_process');
 const { markAlive, saveMarks, marksFile } = require('../shared/lib/marks');
 const { Recorder } = require('../shared/lib/history');
 
@@ -269,24 +268,100 @@ test('Bash 훅: workspaces.json에 없는 레포는 git을 부르지 않고, 명
   } finally { stop(); }
 });
 
-test('Bash 훅: 복사한 훅 폴더에서 Pre/Post가 동작한다', () => {
+test('Bash 훅: 복사한 훅 폴더에서 Pre/Post가 동작한다(출력 없음)', () => {
   const { installHookFiles } = require('../lib/orca-hooks');
   const { home, repo, stop, env } = bashSetup();
   try {
     const dest = path.join(home, 'hooks');
     installHookFiles(path.join(__dirname, '..'), dest);
-    const e = { ...process.env, ...env, ORCA_LIVE_VIEW_HOME: home };
+    const base = { ...process.env };
+    for (const k of ['ORCA_APP_VERSION', 'CLAUDE_CODE_ENTRYPOINT', 'AGENT_LIVE_VIEW_HOME', 'ORCA_LIVE_VIEW_HOME', 'AGENT_LIVE_VIEW_DISABLE', 'TERM_PROGRAM', 'VSCODE_IPC_HOOK_CLI']) delete base[k];
+    const e = { ...base, ...env, ORCA_LIVE_VIEW_HOME: home };
     const hook = path.join(dest, 'hooks', 'orca-bash-hook.js');
     const cmd = 'echo b > a.txt';
     const a = spawnSync(process.execPath, [hook], { input: JSON.stringify(bashInput('PreToolUse', repo, cmd)), env: e, encoding: 'utf8' });
     assert.equal(a.status, 0);
+    assert.equal(a.stdout, '');
+    assert.equal(a.stderr, '');
     fs.writeFileSync(path.join(repo, 'a.txt'), 'b\n');
     const b = spawnSync(process.execPath, [hook], { input: JSON.stringify(bashInput('PostToolUse', repo, cmd)), env: e, encoding: 'utf8' });
     assert.equal(b.status, 0);
     assert.equal(b.stdout, '');
+    assert.equal(b.stderr, '');
     assert.equal(inboxEvents(home).length, 1);
   } finally { stop(); }
 });
+
+test('Bash 훅: tool_use_id가 없으면 세션+명령의 해시를 id로 쓴다', async () => {
+  const { home, repo, stop, opt } = bashSetup();
+  try {
+    const cmd = 'echo b > a.txt';
+    const noId = (e) => { const i = bashInput(e, repo, cmd); delete i.tool_use_id; return i; };
+    const [snap] = await handle(noId('PreToolUse'), opt);
+    const id = require('crypto').createHash('sha1').update(`s1\0${cmd}`).digest('hex').slice(0, 16);
+    assert.equal(path.basename(snap), `${id}.json`);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'b\n');
+    await handle(noId('PostToolUse'), opt);
+    assert.equal(inboxEvents(home)[0].bash.id, id);
+  } finally { stop(); }
+});
+
+/** 화면 파일(x.jsx)과 일반 파일(a.txt)이 든 레포에서 한 명령으로 둘 다 바꾼다 */
+async function previewRun(extra, files) {
+  const s = bashSetup({ files });
+  try {
+    const cmd = 'sed -i.bak s/x/y/ ' + files.join(' ');
+    await handle(bashInput('PreToolUse', s.repo, cmd), { ...s.opt, ...extra.opt });
+    for (const f of files) fs.writeFileSync(path.join(s.repo, f), 'new\n');
+    await handle(bashInput('PostToolUse', s.repo, cmd), { ...s.opt, env: { ...s.env, ...extra.env }, ...extra.opt });
+    return inboxEvents(s.home);
+  } finally { s.stop(); }
+}
+
+test('Bash 훅: preview_url — 환경 변수가 이기고 한 명령의 모든 이벤트가 같은 값', async () => {
+  const evs = await previewRun({ env: { AGENT_LIVE_VIEW_PREVIEW_URL: 'http://localhost:1234/' }, opt: { findServer: async () => 'http://other/' } }, ['x.jsx', 'a.txt']);
+  assert.equal(evs.length, 2);
+  assert.ok(evs.every((e) => e.preview_url === 'http://localhost:1234/'));
+});
+
+test('Bash 훅: preview_url — 환경 변수가 없으면 개발 서버 찾기 결과, 화면 파일이 없으면 null(찾지도 않음)', async () => {
+  let calls = 0;
+  const findServer = async () => { calls++; return 'http://found/'; };
+  const ui = await previewRun({ env: {}, opt: { findServer } }, ['x.jsx', 'a.txt']);
+  assert.ok(ui.every((e) => e.preview_url === 'http://found/'));
+  assert.equal(calls, 1);
+  calls = 0;
+  const plain = await previewRun({ env: {}, opt: { findServer } }, ['a.txt']);
+  assert.equal(plain[0].preview_url, null);
+  assert.equal(calls, 0);
+});
+
+test('Bash 훅: 개발 서버 찾기가 느리면 시간 상한 뒤 preview_url은 null이고 이벤트는 남는다', async () => {
+  const t0 = Date.now();
+  const evs = await previewRun({ env: {}, opt: { serverMs: 50, findServer: () => new Promise((r) => setTimeout(() => r('http://late/'), 5000)) } }, ['x.jsx']);
+  assert.ok(Date.now() - t0 < 3000);
+  assert.equal(evs.length, 1);
+  assert.equal(evs[0].preview_url, null);
+});
+
+test('Bash 훅: git이 아닌 폴더에서도 리다이렉트 새 파일·cwd의 기존 파일 이름·heredoc 대상을 잡는다', async () => {
+  const home = tmp('alv-bh-');
+  const dir = fs.realpathSync(tmp('alv-plain-'));
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'old\n');
+  const stop = markAlive(home);
+  const opt = { env: { ...ORCA }, home };
+  try {
+    const cmd = 'echo bb > a.txt; sed -i s/o/zz/ b.txt; cat > notes.md <<EOF\nhi\nEOF\nls 2>&1';
+    await handle(bashInput('PreToolUse', dir, cmd), opt);
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'bb\n');
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'zzld\n');
+    fs.writeFileSync(path.join(dir, 'notes.md'), 'hi\n');
+    await handle(bashInput('PostToolUse', dir, cmd), opt);
+    const files = inboxEvents(home).map((e) => path.basename(e.file)).sort();
+    assert.deepEqual(files, ['a.txt', 'b.txt', 'notes.md']);
+  } finally { stop(); }
+});
+
 
 test('복사한 훅 폴더(installHookFiles)에서 수정·질문 훅이 그대로 동작한다', () => {
   const { installHookFiles } = require('../lib/orca-hooks');

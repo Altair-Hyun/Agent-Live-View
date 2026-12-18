@@ -12,7 +12,7 @@ const MARK = 'orca-live-view';
 const SKILL = 'orca-live-view-history';
 const SKILL_MARK = '<!-- installed by the Agent Live View Orca plugin; removed when its hooks are unregistered -->';
 
-/** 플러그인 폴더 → 훅 폴더로 복사할 파일(훅 세 개와 그 훅이 쓰는 모듈). 상대 경로를 그대로 둔다 */
+/** 플러그인 폴더 → 훅 폴더로 복사할 파일(훅 넷과 그 훅이 쓰는 모듈). 상대 경로를 그대로 둔다 */
 const HOOK_FILES = [
   'hooks/orca-edit-hook.js', 'hooks/orca-bash-hook.js', 'hooks/orca-prompt-hook.js', 'hooks/orca-history.js', 'lib/home.js', 'lib/bash-edits.js',
   'shared/edit-hook.js', 'shared/prompt-hook.js', 'shared/history.js',

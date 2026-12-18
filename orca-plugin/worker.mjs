@@ -34,6 +34,19 @@ const HELLO_MAX_BYTES = 900 * 1024; // 요청 답은 1 MiB까지
 
 const realp = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
 
+/** 남은 Bash 스냅숏 정리: 10분 넘은 *.json과 남은 *.tmp 전부 (오류는 무시) */
+function sweepBash(home) {
+  const dir = path.join(home, 'bash');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    try {
+      const f = path.join(dir, n);
+      if (n.endsWith('.tmp') || (n.endsWith('.json') && Date.now() - fs.statSync(f).mtimeMs > 10 * 60 * 1000)) fs.rmSync(f, { force: true });
+    } catch { /* 무시 */ }
+  }
+}
+
 let state = null; // 켜져 있는 동안의 것들(deactivate가 정리)
 
 export default function activate(orca) {
@@ -69,11 +82,12 @@ export default function activate(orca) {
     const now = Date.now();
     if (st.listCache && now - st.listCache.at < LIST_TTL_MS) return st.listCache.rows;
     let rows = [];
-    try { rows = (await orca.host.call('workspace.list', {})).workspaces || []; } catch (e) { log(`workspace.list 실패: ${e.message}`); }
+    let ok = true;
+    try { rows = (await orca.host.call('workspace.list', {})).workspaces || []; } catch (e) { ok = false; log(`workspace.list 실패: ${e.message}`); }
     rows = rows.filter((w) => w && w.path && (w.hostId === 'local' || w.hostId == null)).map((w) => ({ ...w, real: realp(w.path) }));
     st.listCache = { at: now, rows };
     // Bash 훅이 어느 레포를 믿을지 알도록 실제 경로 목록을 남긴다(훅은 Orca에 물을 수 없다)
-    try { writeJsonAtomic(path.join(home, 'workspaces.json'), { v: 1, paths: [...new Set(rows.map((w) => w.real))] }); } catch (e) { log(`workspaces.json 쓰기 실패: ${e.message}`); }
+    if (ok) try { writeJsonAtomic(path.join(home, 'workspaces.json'), { v: 1, paths: [...new Set(rows.map((w) => w.real))] }); } catch (e) { log(`workspaces.json 쓰기 실패: ${e.message}`); }
     return rows;
   }
   /** 파일을 담는 워크스페이스(가장 긴 경로). git 하위 폴더·git이 아닌 폴더 워크스페이스도 된다 */
@@ -212,6 +226,7 @@ export default function activate(orca) {
   st.interval = setInterval(tick, SCAN_MS);
 
   idle();
+  sweepBash(home);
   workspaces().catch(() => {}); // 켜질 때 한 번 읽어 workspaces.json을 남긴다
   log(`시작: ${inbox} 감시`);
   return loadSettings().then(() => { pipeline.pruneHistory(null); tick(); });
