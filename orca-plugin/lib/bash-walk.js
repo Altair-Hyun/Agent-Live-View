@@ -35,8 +35,10 @@ function safeResolve(p, isNet = () => false) {
     if (name === '.') continue;
     if (name === '..') { cur = path.dirname(cur); continue; }
     const next = path.join(cur, name);
+    // 링크로 다시 뿌리부터 이어 붙이면(예: x -> /, 뒤에 net/서버) 이어 붙인 경로가 네트워크일 수 있다: 건드리기 전에 본다
+    if (isNet(next)) return null;
     const l = lstatOf(next);
-    if (!l) return path.join(next, ...todo);
+    if (!l) { const rest = path.join(next, ...todo); return isNet(rest) ? null : rest; }
     if (!l.isSymbolicLink()) { cur = next; continue; }
     if (++hops > 32) return null;
     let to;

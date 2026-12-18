@@ -168,10 +168,23 @@ function statusPaths(out) {
 // Post도 HEAD에서 꺼내지 않는다(전 모름 → 워커가 결과만 보여 주고 기록에 남기지 않는다)
 const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', path.join('.config', 'gcloud')];
 const SECRET_NAME = /^(\.env(\..*)?|id_rsa.*|id_ed25519.*|.*\.(pem|key|p12|pfx))$/i;
+// 홈 폴더 자체가 링크일 수 있다: 링크를 풀어 얻은 실제 경로도 알아보게 홈의 실제 경로로도 비교한다
+const homesSeen = new Map();
+function homesOf(homedir) {
+  if (!homesSeen.has(homedir)) {
+    let real = homedir;
+    try { real = fs.realpathSync.native(homedir); } catch { /* 그대로 */ }
+    homesSeen.set(homedir, [...new Set([homedir, real])]);
+  }
+  return homesSeen.get(homedir);
+}
 function secretPath(abs, homedir) {
   if (SECRET_NAME.test(path.basename(abs))) return true;
   const low = abs.toLowerCase(); // macOS·Windows는 이름 대소문자를 가리지 않는다(가리는 곳에서는 더 많이 뺄 뿐)
-  return SECRET_DIRS.some((d) => { const dir = path.join(homedir, d).toLowerCase(); return low === dir || low.startsWith(dir + path.sep); });
+  return homesOf(homedir).some((h) => SECRET_DIRS.some((d) => {
+    const dir = path.join(h, d).toLowerCase();
+    return low === dir || low.startsWith(dir + path.sep);
+  }));
 }
 
 /**
