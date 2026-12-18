@@ -377,31 +377,34 @@ function take(run, items) {
 }
 
 /**
- * 레포 하나의 바뀐 파일을 run에 더한다(상대 경로 순). git 명령(커밋만 빼고)이 돌았거나, Pre가 status를 다 적지 못했으면(tooBig)
- * 아무것도 더하지 않는다. spaces가 있으면 믿는 최상위만. 읽기를 멈춘 뒤에도 시간이 남으면 바뀐 듯한 파일 수는 센다
+ * 레포 하나의 바뀐 파일을 run에 더한다(상대 경로 순). git 명령(커밋만 빼고)이 돌았으면 아무것도 더하지 않고 그 최상위를
+ * run.gitRoots에 적는다(그 안의 loose도 뺀다). Pre가 status를 다 적지 못했으면(tooBig) git 기록만 본다.
+ * spaces가 있으면 믿는 최상위만. 읽기를 멈춘 뒤에도 시간이 남으면 바뀐 듯한 파일 수는 센다
  */
 function repoChanges(repo, spaces, run) {
   const { root, gitDir, commonDir, files, logs: pre } = repo;
   if (![root, gitDir, commonDir].every((p) => typeof p === 'string' && path.isAbsolute(p))) return;
   if (spaces && !trustsRoot(spaces, root)) return; // 고친 스냅숏이 남의 레포를 가리켜도 git을 부르지 않는다
-  if (repo.tooBig) return; // 이름이 나온 파일은 loose에 있다
   const head = HEAD_RE.test(repo.head) ? repo.head : null; // 아니면 HEAD 없음으로 본다
   const scope = scopeIn(root, repo.scope);
   if (scope === undefined) return; // 고친 범위
   const scopeN = scope && scope.map(nfc); // git이 주는 rel과 NFC로 맞춰 비교
   const inScope = (rel) => scopeN === null || scopeN.some((s) => nfc(rel) === s || nfc(rel).startsWith(`${s}/`));
   const now = logSizes(repo);
-  if (now.stash !== pre.stash || now.head < pre.head) return; // stash·stash pop, 또는 무엇이 붙었는지 모름
+  const gitRan = () => { run.gitRoots.push(root); };
+  if (now.stash !== pre.stash || now.head < pre.head) return gitRan(); // stash·stash pop, 또는 무엇이 붙었는지 모름
   const cands = new Set(Object.keys(files));
   if (now.head > pre.head) {
     const added = readRange(path.join(gitDir, 'logs', 'HEAD'), Math.max(pre.head, 0), now.head);
     const kind = added === null ? 'other' : classifyReflog(added);
-    if (kind === 'other') return;
+    if (kind === 'other') return gitRan();
+    if (repo.tooBig) return; // 커밋만 했다: 이름이 나온 파일은 loose로 본다
     if (kind === 'commit' && head) { // 커밋된 파일은 status에 안 나온다
       const names = tryGit(root, ['diff', '--name-only', '--no-renames', '-z', head, 'HEAD', ...pathspecs(scope)], run.clock);
       for (const rel of (names || '').split('\0')) cands.add(rel);
     }
   }
+  if (repo.tooBig) return; // status로 비교하지 않는다(이름이 나온 파일은 loose에 있다)
   const out = tryGit(root, [...STATUS, ...pathspecs(scope)], run.clock);
   if (out === null) return; // 시간 초과·오류: 이 레포만 건너뛴다
   for (const rel of statusPaths(out)) cands.add(rel);
@@ -432,7 +435,7 @@ function repoChanges(repo, spaces, run) {
  * trusted를 주면 takeBefore와 같은 규칙으로 믿는 레포에서만 git을 부른다(목록이 아니면 아무 레포도). 안 주면 검사 없이
  */
 function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, now = Date.now, homedir = os.homedir() } = {}) {
-  const run = { out: [], total: 0, max, readLeft: MAX_READ_BYTES, reading: max > 0, clock: clockOf(budgetMs, now), homedir };
+  const run = { out: [], total: 0, max, readLeft: MAX_READ_BYTES, reading: max > 0, clock: clockOf(budgetMs, now), homedir, gitRoots: [] };
   if (!snap || snap.v !== 1) return { changes: [], total: 0 };
   const spaces = trusted === undefined ? null : spacesOf(trusted);
   for (const repo of Array.isArray(snap.repos) ? snap.repos : []) {
@@ -443,6 +446,7 @@ function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, no
   for (const [abs, pre] of Object.entries(snap.loose || {})) {
     if (run.clock.over()) break;
     if (!pre || typeof pre !== 'object' || !path.isAbsolute(abs)) continue; // 절대 경로만
+    if (run.gitRoots.some((r) => inside(r, abs))) continue; // git 명령이 돈 레포(tooBig) 안
     try {
       const st = touched(abs, pre);
       if (st) looks.push({ abs, size: st.size, before: snapText(pre) });
