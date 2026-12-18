@@ -246,7 +246,7 @@ test('이름 바꾸기 항목이 있어도 다음 항목을 읽는다', () => { 
   - id = `tool_use_id`, 없으면 `sha1(session_id + '\0' + command)`의 앞 16자. 파일 이름은 `[^A-Za-z0-9_-]`를 `_`로 바꾼 `<id>.json`(`bashDir(home)` 안).
   - `PreToolUse`: 10분 넘은 `bash/*.json`을 지우고, `takeBefore` 결과를 쓴다(700/600, `writeJsonAtomic`). `trusted`는 `<home>/workspaces.json`의 `paths`(없거나 깨졌으면 `[]`).
   - 워커(`worker.mjs`): `workspaces()`가 목록을 새로 읽을 때마다 `<home>/workspaces.json`에 `{ v: 1, paths: [실제 경로…] }`를 `writeJsonAtomic`으로 쓴다. 켜질 때도 한 번 읽어 쓴다.
-  - `PostToolUse`·`PostToolUseFailure`: 스냅숏을 읽고 지운다(없으면 `[]`). `changesAfter` 결과 i번째마다 이벤트:
+  - `PostToolUse`·`PostToolUseFailure`: 스냅숏을 읽고 지운다(없으면 `[]`). `changesAfter(snap, { trusted })`(Pre와 같은 `workspaces.json` 목록, **늘 배열** — 없으면 `[]`, 절대 undefined를 넘기지 않음) 결과 i번째마다 이벤트:
     `{ v: 1, agent: 'Claude Code', subagent: input.agent_type || null, session: { id: input.session_id || null, transcript: input.transcript_path || null }, tool: 'Write', cwd: input.cwd, file, edits: null, original: before, patch: null, snapshots: { [file]: after }, preview_url, ts: now() + i, bash: { id, command: command.slice(0, 1000), count, index: i }, orca: orcaIds(env) }`.
   - `preview_url`: 바뀐 파일 중 첫 화면 파일(`UI_FILE_RE`)이 있으면 `env.AGENT_LIVE_VIEW_PREVIEW_URL` 또는 `findDevServer(projectRoot(dirname(그 파일)))`. 그 명령의 이벤트 모두에 같은 값.
   - `main`: stdin JSON → `handle` → 무엇이든 `exit 0`, 출력 없음(`orca-edit-hook.js`와 같은 꼴).
