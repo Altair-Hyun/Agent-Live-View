@@ -37,8 +37,11 @@ function gitTop(dir, homedir) {
   return null;
 }
 
-/** 레포의 git-dir·common-dir(.git 파일이면 gitdir: 줄을 따른다). git은 부르지 않는다. 모르면 null */
-function gitDirsOf(root) {
+/**
+ * 레포의 git-dir·common-dir(.git 파일이면 gitdir: 줄을 따른다). git은 부르지 않는다. 모르면 null.
+ * .git 파일 내용은 레포가 정한다: 네트워크 경로를 가리키면 쓰지 않는다(stat만 해도 그 서버에 접속한다)
+ */
+function gitDirsOf(root, isNet = () => false) {
   try {
     const dot = path.join(root, '.git');
     let gitDir = dot;
@@ -46,9 +49,11 @@ function gitDirsOf(root) {
       const m = /^gitdir:\s*(.+)\s*$/m.exec(fs.readFileSync(dot, 'utf8'));
       if (!m) return null;
       gitDir = path.resolve(root, m[1].trim());
+      if (isNet(gitDir)) return null;
     }
     let commonDir = gitDir;
     try { commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); } catch { /* 보통 레포 */ }
+    if (isNet(commonDir)) return null;
     return { gitDir, commonDir };
   } catch { return null; }
 }
@@ -64,7 +69,9 @@ function logSizesOf(dirs) {
  * 안에 따로 놓인 레포(.git이 있는 하위 폴더)는 nested에 적는다. 파일이 max개를 넘으면 null.
  * text: { budget, homedir, secretPath } — 주면 작은 글 파일의 내용을 적는다(비밀 파일·바이너리·내려받지 않은 클라우드 파일 제외)
  */
-function walk(root, { max = MAX_WALK_FILES, text = null, skipNested = null } = {}) {
+function walk(root, { max = MAX_WALK_FILES, text = null, skipNested = null, platform = process.platform } = {}) {
+  // 내려받지 않은 클라우드 파일 알아보기(블록 0)는 POSIX에서만: Windows의 stat은 blocks를 늘 0으로 준다
+  const dataless = (st) => platform !== 'win32' && st.blocks === 0 && st.size > 0;
   const files = Object.create(null); // 파일 이름이 __proto__여도 여느 키처럼
   const nested = [];
   let n = 0;
@@ -93,7 +100,7 @@ function walk(root, { max = MAX_WALK_FILES, text = null, skipNested = null } = {
       const f = { size: st.size, mtimeMs: st.mtimeMs };
       // 내려받지 않은 클라우드 파일(크기는 있는데 디스크 블록이 0)은 읽으면 내려받으므로 읽지 않는다
       if (text && st.size <= WALK_TEXT_BYTES && st.size <= textLeft && st.size <= text.budget.left && !BINARY_EXT.test(e.name)
-        && !(st.blocks === 0 && st.size > 0) && !text.secretPath(abs, text.homedir)) {
+        && !dataless(st) && !text.secretPath(abs, text.homedir)) {
         try {
           const buf = fs.readFileSync(abs);
           if (buf.length <= textLeft && buf.length <= text.budget.left && !buf.includes(0)) {
@@ -109,38 +116,54 @@ function walk(root, { max = MAX_WALK_FILES, text = null, skipNested = null } = {
   return { files, nested };
 }
 
-/** 명령에서 cd·pushd로 옮겨 가는 폴더(cwd 기준 절대 경로). 셸 변수·글롭은 뺀다 */
-function cdTargets(command, cwd) {
+/** 명령에서 cd·pushd로 옮겨 가는 폴더(cwd 기준 절대 경로, platform의 경로 규칙으로). 셸 변수·글롭은 뺀다 */
+function cdTargets(command, cwd, { homedir = os.homedir(), platform = process.platform } = {}) {
+  const P = platform === 'win32' ? path.win32 : path.posix;
   const out = [];
   const re = /(?:^|[;&|(\n]\s*)(?:cd|pushd)\s+(?:--\s+)?("[^"]+"|'[^']+'|[^\s;&|)]+)/g;
   let m;
   while ((m = re.exec(String(command || ''))) !== null) {
     let w = m[1].replace(/^(["'])(.*)\1$/, '$2');
     if (/[$`*?[]/.test(w) || w === '-') continue;
-    if (w === '~' || w.startsWith('~/')) w = path.join(os.homedir(), w.slice(1));
-    out.push(path.resolve(cwd, w));
+    if (w === '~' || w.startsWith('~/')) w = P.join(homedir, w.slice(1));
+    out.push(P.resolve(cwd, w));
   }
   return out;
+}
+
+/** 링크를 한 칸씩 따라가며 네트워크 경로를 가리키면 null(따라가기 전에 본다). 아니면 실제 경로 */
+function localReal(p, isNet) {
+  let cur = p;
+  for (let hop = 0; hop < 8; hop++) {
+    const l = lstatOf(cur);
+    if (!l) return null;
+    if (!l.isSymbolicLink()) break;
+    let next;
+    try { next = path.resolve(path.dirname(cur), fs.readlinkSync(cur)); } catch { return null; }
+    if (isNet(next)) return null;
+    cur = next;
+  }
+  try { return fs.realpathSync(cur); } catch { return null; }
 }
 
 /**
  * 명령 전: 훑을 뿌리들을 찾아 적는다. dirs: 후보 폴더(cwd·cd 대상은 git이 아니어도, 그 밖은 git 레포일 때만 — plain: false).
  * covered(abs): 이미 믿는 레포가 git으로 보는 곳이면 true(훑지 않는다). 돌려주는 값은 스냅숏의 walks
  */
-function walksBefore(cands, { homedir, budget, secretPath, covered = () => false, networkPath = () => false }) {
+function walksBefore(cands, { homedir, budget, secretPath, covered = () => false, networkPath = () => false, platform = process.platform }) {
   const walks = [];
   const seen = new Set();
   for (const { dir, plain } of cands) {
     if (walks.length >= MAX_WALK_ROOTS) break;
-    if (typeof dir !== 'string' || !path.isAbsolute(dir) || networkPath(dir) || !statOf(dir)?.isDirectory()) continue;
-    let real;
-    try { real = fs.realpathSync(dir); } catch { continue; }
+    if (typeof dir !== 'string' || !path.isAbsolute(dir) || networkPath(dir)) continue;
+    const real = localReal(dir, networkPath);
+    if (!real || networkPath(real) || !statOf(real)?.isDirectory()) continue;
     const top = gitTop(real, homedir);
     const root = top || (plain ? real : null);
     if (!root || seen.has(root) || badRoot(root, homedir) || covered(root)) continue;
     seen.add(root);
-    const dirs = top ? gitDirsOf(top) : null;
-    const w = walk(root, { text: { budget, homedir, secretPath } });
+    const dirs = top ? gitDirsOf(top, networkPath) : null;
+    const w = walk(root, { text: { budget, homedir, secretPath }, platform });
     if (!w) continue; // 너무 크다: 이름이 나온 파일만 본다
     walks.push({ root, files: w.files, nested: w.nested, git: dirs, logs: dirs ? logSizesOf(dirs) : null });
   }

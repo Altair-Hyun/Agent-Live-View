@@ -472,7 +472,8 @@ test('워크스페이스 폴더 이름이 NFD(macOS Finder 한글)여도 범위 
   git(r, 'add', '-A'); git(r, 'commit', '-qm', 'w');
   const real = fs.realpathSync.native(w);
   const nfc = (c) => ({ ...c, file: c.file.normalize('NFC') }); // 내는 경로는 git·파일 시스템이 준 꼴 그대로
-  for (const trusted of [[real], [real.normalize('NFC')]]) { // Orca 목록이 어느 꼴이어도
+  // Orca 목록이 어느 꼴이어도. NFC 꼴이 같은 폴더인 것은 macOS뿐이다(Linux·Windows에서는 다른 이름의 폴더)
+  for (const trusted of process.platform === 'darwin' ? [[real], [real.normalize('NFC')]] : [[real]]) {
     const snap = takeBefore({ command: `sed -i '' s/a/b/ ./x.txt`, cwd: real, trusted });
     assert.deepEqual(snap.repos.map((x) => x.root), [r]);
     assert.deepEqual(snap.loose, {}); // 이름이 나온 x.txt도 범위 안(레포 쪽)으로 본다
@@ -789,6 +790,7 @@ test('I3: takeBefore는 명령 글자의 네트워크 경로를 승인 전에 st
   assert.deepEqual(seen().filter((p) => /evil/.test(p)), []);
   assert.deepEqual(Object.keys(win.loose), []);
   spy.mock.resetCalls();
+  if (process.platform === 'win32') return; // Windows에서 /net/…은 C:\net\…, 로컬 폴더다
   const nix = takeBefore({ command: 'cat /net/evil.example/x.txt /Network/Servers/evil.example/y.txt > ./ok.txt', cwd: d, trusted: [] });
   assert.deepEqual(seen().filter((p) => /evil/.test(p)), []);
   assert.deepEqual(Object.keys(nix.loose), [path.join(d, 'ok.txt')]);
