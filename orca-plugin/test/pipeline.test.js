@@ -449,3 +449,55 @@ test('이벤트에 orca가 없으면 agentWorkspace를 부르지 않는다', asy
   assert.equal(calls, 0);
   assert.equal(plays(rec)[0].workspaceId, 'ws2');
 });
+
+/** Bash 훅이 쓰는 모양의 이벤트(파일당 Write 하나 + bash 묶음 표시). 파일도 after로 쓴다 */
+async function dropBash(home, { file, before, after, id = 'b1', count, index, ts }) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, after);
+  const ev = {
+    v: 1, agent: 'Claude Code', session: { id: 'sess-1', transcript: null }, tool: 'Write', cwd: path.dirname(file), file,
+    edits: null, original: before, patch: null, snapshots: { [file]: after }, preview_url: null, ts,
+    bash: { id, command: 'sed -i s/a/b/ *.txt', count, index },
+  };
+  writeJsonAtomic(path.join(home, 'inbox', `${String(ts).padStart(13, '0')}-1-${Math.floor(Math.random() * 1e6)}.json`), ev);
+  return ev;
+}
+
+test('Bash 수정 5개 이하: 타이핑 재생, batch 없음', async () => {
+  const { home, root, rec, p } = setup();
+  const t0 = Date.now();
+  for (let i = 0; i < 5; i++) await dropBash(home, { file: path.join(root, `f${i}.txt`), before: 'a\n', after: 'b\n', count: 5, index: i, ts: t0 + i });
+  await p.scan();
+  const all = plays(rec);
+  assert.equal(all.length, 5);
+  assert.ok(all.every((x) => x.typing === true && x.batch === null));
+});
+
+test('Bash 수정 6개 이상: typing false, batch {id, index, count}', async () => {
+  const { home, root, rec, p } = setup();
+  const t0 = Date.now();
+  for (let i = 0; i < 6; i++) await dropBash(home, { file: path.join(root, `f${i}.txt`), before: 'a\n', after: 'b\n', count: 6, index: i, ts: t0 + i });
+  await p.scan();
+  const all = plays(rec);
+  assert.equal(all.length, 6);
+  assert.ok(all.every((x) => x.typing === false));
+  assert.deepEqual(all[2].batch, { id: 'b1', index: 2, count: 6 });
+});
+
+test('Edit 같은 Bash 아닌 재생은 batch가 null', async () => {
+  const { home, root, rec, p } = setup();
+  await drop(home, { file: path.join(root, 'a.txt'), after: 'b\n', old: 'a', neu: 'b' });
+  await p.scan();
+  assert.equal(plays(rec)[0].batch, null);
+});
+
+test('Bash 이벤트의 후 내용이 마지막으로 보여 준 내용과 같으면 건너뛴다(동시 실행 중복)', async () => {
+  const { home, root, rec, p } = setup();
+  const file = path.join(root, 'a.txt');
+  const t0 = Date.now();
+  await dropBash(home, { file, before: 'a\n', after: 'b\n', id: 'b1', count: 1, index: 0, ts: t0 });
+  await dropBash(home, { file, before: 'a\n', after: 'b\n', id: 'b2', count: 1, index: 0, ts: t0 + 1 });
+  await p.scan();
+  assert.equal(plays(rec).length, 1);
+  assert.equal(loadMarks(root, home).length, 1);
+});

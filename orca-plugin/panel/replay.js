@@ -190,12 +190,18 @@
   }
 
   // ── 재생 ──
+  const NOTE_HOLD_MS = 4000; // 묶음 안내를 적어도 이만큼 둔다
+  let noteUntil = 0;
   function setBusy(text, color) {
     foot.classList.add('busy');
     foot.style.setProperty('--caret', color);
     statusEl.textContent = text;
   }
   function setIdle() {
+    if (Date.now() < noteUntil) { // 묶음 안내는 남은 시간만큼 두었다가 비운다
+      setTimeout(() => { if (!pumping && Date.now() >= noteUntil) setIdle(); }, noteUntil - Date.now() + 20);
+      return;
+    }
     foot.classList.remove('busy');
     statusEl.textContent = '대기 중';
   }
@@ -211,10 +217,12 @@
       renderTabs();
       return;
     }
-    activeKey = t.key;
+    if (P.takesFocus(p)) activeKey = t.key; // 묶음의 둘째 파일부터는 화면을 옮기지 않는다
     renderTabs();
     const frames = P.timeline(p, { speed: P.speedFor(queue.length) });
-    setBusy(`${t.label} 입력 중… ${basename(t.rel)}`, t.color);
+    const batchNote = P.batchNote(p);
+    if (batchNote) { setBusy(batchNote, t.color); noteUntil = Date.now() + NOTE_HOLD_MS; } // 뒤 파일이 곧 이어도 안내를 둔다
+    else if (!p.batch) { noteUntil = 0; setBusy(`${t.label} 입력 중… ${basename(t.rel)}`, t.color); } // 묶음의 뒤 파일은 안내를 그대로 둔다
     t.hl = null;
     const finalMarks = t.marks;
     t.marks = p.newRequest ? [] : prevMarks; // 이번 번호는 재생이 끝난 뒤 붙인다(VS Code와 같음)

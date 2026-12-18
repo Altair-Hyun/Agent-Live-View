@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { diffOps, typingPlan } = require('../shared/lib/replay');
-const { timeline, changedLines, shouldAnimate, speedFor } = require('../panel/player');
+const { timeline, changedLines, shouldAnimate, speedFor, takesFocus, batchNote } = require('../panel/player');
 
 /** 공유 diff·타이핑 계획으로 패널이 받는 것과 같은 모양의 재생 계획을 만든다 */
 function planOf(before, after, extra = {}) {
@@ -66,4 +66,16 @@ test('shouldAnimate: workspaceId가 null이면 늘 재생, 같으면 재생, 다
 test('speedFor: 밀린 재생이 있으면 그만큼 빨리', () => {
   assert.equal(speedFor(0), 1);
   assert.equal(speedFor(3), 4);
+});
+
+test('takesFocus: 묶음은 첫 파일만, 묶음이 아니면 늘', () => {
+  assert.equal(takesFocus({}), true);
+  assert.equal(takesFocus({ batch: { id: 'b', index: 0, count: 9 } }), true);
+  assert.equal(takesFocus({ batch: { id: 'b', index: 3, count: 9 } }), false);
+});
+
+test('batchNote: 묶음의 첫 파일에만 문구', () => {
+  assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 0, count: 12 } }), 'Claude Code · Bash 한 번에 파일 12개 → 결과만 보여 줌');
+  assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 1, count: 12 } }), null);
+  assert.equal(batchNote({ label: 'Claude Code' }), null);
 });
