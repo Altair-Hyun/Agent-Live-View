@@ -150,3 +150,27 @@ test('보안: 명령의 경로 중간에 네트워크를 가리키는 링크가 
   assert.deepEqual(Object.keys(snap.loose), []);
   assert.deepEqual(snap.walks[0].logs, { head: -1, stash: -1 });
 });
+
+test('보안: /를 가리키는 링크 뒤에 net/서버가 오는 경로도 건드리지 않는다', LINKS, (t) => {
+  const { safeResolve } = require('../lib/bash-walk');
+  const d = tmp();
+  fs.symlinkSync('/', path.join(d, 'up'));
+  const calls = [];
+  for (const m of ['statSync', 'lstatSync']) {
+    const orig = fs[m];
+    t.mock.method(fs, m, function (...args) { calls.push(String(args[0])); return orig.apply(this, args); });
+  }
+  assert.equal(safeResolve(path.join(d, 'up', 'net', 'evil.example', 'x'), isNet), null);
+  assert.deepEqual(calls.filter((p) => /evil/.test(p) || /^\/net\b/i.test(p)), []);
+});
+
+test('보안: 홈 폴더가 링크여도 링크가 가리키는 ~/.aws 아래 파일의 내용은 적지 않는다', LINKS, () => {
+  const realHome = tmp(); const linkParent = tmp();
+  const home = path.join(linkParent, 'home');
+  fs.symlinkSync(realHome, home);
+  put(realHome, '.aws/credentials', 'AWS-SECRET\n');
+  const d = tmp();
+  fs.symlinkSync(path.join(realHome, '.aws', 'credentials'), path.join(d, 'notes.txt'));
+  const snap = takeBefore({ command: 'cat ./notes.txt', cwd: d, trusted: [], homedir: home });
+  assert.equal(JSON.stringify(snap).includes('AWS-SECRET'), false);
+});
