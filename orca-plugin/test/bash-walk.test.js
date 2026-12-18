@@ -174,3 +174,12 @@ test('보안: 홈 폴더가 링크여도 링크가 가리키는 ~/.aws 아래 �
   const snap = takeBefore({ command: 'cat ./notes.txt', cwd: d, trusted: [], homedir: home });
   assert.equal(JSON.stringify(snap).includes('AWS-SECRET'), false);
 });
+
+test('보안: 비밀 폴더(~/.aws) 자체가 링크여도, 그 실제 폴더 아래 파일의 내용은 적지 않는다', LINKS, () => {
+  const home = tmp(); const vault = tmp(); const d = tmp();
+  fs.symlinkSync(vault, path.join(home, '.aws'));
+  put(vault, 'credentials', 'VAULT-SECRET\n');
+  fs.symlinkSync(path.join(vault, 'credentials'), path.join(d, 'notes.txt'));
+  const snap = takeBefore({ command: 'cat ./notes.txt', cwd: d, trusted: [], homedir: home });
+  assert.equal(JSON.stringify(snap).includes('VAULT-SECRET'), false);
+});
