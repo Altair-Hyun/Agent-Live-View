@@ -142,14 +142,20 @@ test('sed와 git reset이 한 명령이면 그 레포는 빠지지만 다른 레
   assert.deepEqual(post(snap), [ch(path.join(b, 'n.txt'), '', 'x')]);
 });
 
-test('cwd가 git이 아니면 명령에 직접 나온 파일만 본다', () => {
+test('cwd가 git이 아니면 이름이 나온 파일은 loose로 보고, 나머지는 git 없이 훑어서 본다', () => {
   const d = tmp();
-  assert.deepEqual(takeBefore({ command: '', cwd: d, at: 5 }), { v: 1, at: 5, cwd: d, repos: [], loose: {} });
-  put(d, 'old.txt', 'o\n'); put(d, 'keep.txt', 'k\n');
+  const empty = takeBefore({ command: '', cwd: d, at: 5 });
+  assert.deepEqual({ ...empty, walks: undefined }, { v: 1, at: 5, cwd: d, repos: [], loose: {}, walks: undefined });
+  assert.deepEqual(empty.walks.map((w) => w.root), [fs.realpathSync(d)]);
+  put(d, 'old.txt', 'o\n'); put(d, 'keep.txt', 'k\n'); put(d, 'gen.txt', 'g\n');
   const snap = takeBefore({ command: 'printf x > ./n.txt && sed -i "" s/o/p/ ./old.txt ./keep.txt && touch other.txt', cwd: d, trusted: [d] });
-  assert.deepEqual(Object.keys(snap.loose), ['n.txt', 'old.txt', 'keep.txt'].map((f) => path.join(d, f)));
-  put(d, 'n.txt', 'x'); put(d, 'old.txt', 'pp\n'); put(d, 'other.txt', 'z');
-  assert.deepEqual(post(snap), [ch(path.join(d, 'n.txt'), '', 'x'), ch(path.join(d, 'old.txt'), 'o\n', 'pp\n')]);
+  assert.deepEqual(Object.keys(snap.loose), ['n.txt', 'old.txt', 'keep.txt', 'other.txt'].map((f) => path.join(d, f)));
+  put(d, 'n.txt', 'x'); put(d, 'old.txt', 'pp\n'); put(d, 'other.txt', 'z'); put(d, 'gen.txt', 'gg\n'); // gen.txt는 명령에 없다
+  const real = fs.realpathSync(d);
+  assert.deepEqual(post(snap), [
+    ch(path.join(d, 'n.txt'), '', 'x'), ch(path.join(d, 'old.txt'), 'o\n', 'pp\n'), ch(path.join(d, 'other.txt'), '', 'z'),
+    ch(path.join(real, 'gen.txt'), 'g\n', 'gg\n'),
+  ]);
 });
 
 test('명령 글자의 다른 레포도 본다(cd B && sed …)', () => {
@@ -292,9 +298,10 @@ test('cat-file 한 번: 상한을 넘는 전은 null, 그 뒤 파일과 그때 �
   ]);
 });
 
-test('믿지 않는 레포: git 없이 명령에 나온 파일만 본다', (t) => {
+test('믿지 않는 레포: git을 부르지 않고, 이름이 나온 파일 다음에 훑어서 찾은 파일을 낸다', (t) => {
   const r = repo();
   put(r, 'c.txt', 'c\n'); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'c');
+  const real = fs.realpathSync(r);
   for (const trusted of [undefined, [], [tmp()]]) { // 기본값, 빈 목록, 다른 워크스페이스
     const spy = t.mock.method(cp, 'execFileSync');
     const snap = takeBefore({ command: `sed -i '' s/a/b/ ./a.txt`, cwd: r, trusted });
@@ -302,13 +309,13 @@ test('믿지 않는 레포: git 없이 명령에 나온 파일만 본다', (t) =
     const changes = post(snap);
     assert.deepEqual(gitCalls(spy), [], String(trusted));
     assert.deepEqual(snap.repos, []);
-    assert.deepEqual(changes, [ch(path.join(r, 'a.txt'), 'a\n', 'bb\n')]);
+    assert.deepEqual(changes, [ch(path.join(r, 'a.txt'), 'a\n', 'bb\n'), ch(path.join(real, 'c.txt'), 'c\n', 'c22\n')]);
     spy.mock.restore();
     git(r, 'checkout', '-q', '--', '.');
   }
 });
 
-test('믿는 워크스페이스 안에 따로 놓인 레포는 믿지 않는다', (t) => {
+test('믿는 워크스페이스 안에 따로 놓인 레포는 믿지 않는다(git 없이 훑어서만 본다)', (t) => {
   const w = repo();
   const inner = path.join(w, 'sub');
   fs.mkdirSync(inner);
@@ -323,7 +330,7 @@ test('믿는 워크스페이스 안에 따로 놓인 레포는 믿지 않는다'
   assert.deepEqual(Object.keys(snap.loose), [path.join(inner, 's.txt')]);
   // 안쪽 레포에서는 rev-parse(워크스페이스 안이라 허용)만, status·diff·cat-file은 없다
   assert.deepEqual(gitCalls(spy).filter((a) => a[2] === inner).map(sub), ['rev-parse']);
-  assert.deepEqual(changes, [ch(path.join(inner, 's.txt'), 's\n', 'tt\n')]);
+  assert.deepEqual(changes, [ch(path.join(inner, 's.txt'), 's\n', 'tt\n'), ch(path.join(fs.realpathSync(inner), 'u.txt'), 'u\n', 'u22\n')]);
 });
 
 /** 레포 r 안에 폴더 pkg(파일 p.txt)와 최상위 c.txt를 커밋해 둔다 */

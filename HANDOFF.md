@@ -25,8 +25,10 @@
   - 아직: 훅 등록과 실제 에이전트(채팅·터미널)의 수정. `findNode`는 워커의 `PATH`와 `Program Files\nodejs`만 본다.
 - **Bash 수정·카드 연결 (2026-12-18, 스펙 `2026-12-17-orca-card-and-bash-edits-design.md`):**
   - Windows: Bash 훅은 손으로 확인하지 못했다(CI만).
-  - Codex의 셸 명령 수정은 잡지 않는다.
-  - 터미널의 `ORCA_PANE_KEY`가 `orca agent list`의 `paneKey`와 같은지: 확인 전.
+  - Codex 셸 명령 수정: 2026-12-18 Bash 훅을 Codex에도 등록(`^Bash$`, Pre·Post). Codex 0.171.0 터미널에서 `apply_patch`·셸·`cd 다른 폴더 && …` 모두 Codex 카드에 붙는 것을 확인(`--dangerously-bypass-hook-trust`로). 실제 사용은 Codex `/hooks` 신뢰가 필요하다. Codex 채팅(Orca 채팅 화면)은 신뢰 뒤에 확인해야 한다.
+  - 터미널의 `ORCA_PANE_KEY`가 `orca agent list`의 `paneKey`와 같다: 2026-12-18 확인(터미널 Claude가 카드 밖 폴더에서 고쳐도 그 터미널의 카드에 붙음).
+  - 카드 밖 레포·폴더: git 없이 크기·시각을 훑는다(`lib/bash-walk.js`). 실제 Orca에서 스크립트 수정·`cp`/`mv`·heredoc 확인.
+  - 남은 것: `run_in_background`, `NotebookEdit`, 한 카드의 에이전트 둘이 같은 폴더를 고칠 때 새 요청이 서로의 탭·번호를 비우는 문제(새 요청 기준이 세션이 아니라 폴더).
   - 속도(`node orca-plugin/scripts/time-bash-hook.js`, macOS `/usr/bin/git`, 부하 약 23(8코어)): 이 저장소 중앙값 357ms, 파일 100개 레포 415ms(목표 300ms). Node 시작이 한 번에 약 50ms(Pre+Post 100ms), Pre가 약 200ms, Post가 약 130ms. 부하가 높을 때 잰 값이라 한가할 때 다시 재야 한다.
 - **VS Code 배치 (2026-12-16 바꿈):** 코드 재생은 1열에 탭으로 쌓이고, 브라우저는 그 오른쪽 열(2열)에 새 탭으로 연 뒤 다시 쓴다(전에는 에이전트 칸 아래).
   - Windows VS Code 1.151에서만 눈으로 확인했다. Mac VS Code에서도 확인해야 한다.

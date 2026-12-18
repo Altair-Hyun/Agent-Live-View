@@ -53,12 +53,12 @@ test('등록하면 Claude Code PostToolUse("Edit|Write|MultiEdit")와 UserPrompt
   assert.deepEqual(post.hooks[0], { type: 'command', command: NODE, args: [path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-edit-hook.js')], timeout: 10 });
 });
 
-test('Codex hooks.json에는 PostToolUse("^apply_patch$")와 UserPromptSubmit이 생긴다', () => {
+test('Codex hooks.json에는 PostToolUse("^apply_patch$")·UserPromptSubmit과 Bash 항목(Pre·Post)이 생긴다', () => {
   const h = homedir();
   reg(h);
   const json = read(codexFile(h));
-  assert.deepEqual(count(json, 'orca-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
-  const post = json.hooks.PostToolUse.find((g) => JSON.stringify(g).includes('orca-live-view'));
+  assert.deepEqual(count(json, 'orca-live-view'), { PreToolUse: 1, PostToolUse: 2, UserPromptSubmit: 1 });
+  const post = json.hooks.PostToolUse.find((g) => g.matcher === '^apply_patch$');
   assert.equal(post.matcher, '^apply_patch$');
   assert.equal(post.hooks[0].command, `"${NODE}" "${path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-edit-hook.js')}"`);
   assert.equal(post.hooks[0].commandWindows, undefined);
@@ -70,7 +70,7 @@ test('VS Code 항목(agent-live-view)은 Orca 등록·해제 뒤에도 그대로
   reg(h);
   for (const f of [claudeFile(h), codexFile(h)]) {
     assert.deepEqual(count(read(f), 'agent-live-view'), { PostToolUse: 1, UserPromptSubmit: 1 });
-    assert.deepEqual(count(read(f), 'orca-live-view'), f === claudeFile(h) ? { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 } : { PostToolUse: 1, UserPromptSubmit: 1 });
+    assert.deepEqual(count(read(f), 'orca-live-view'), f === claudeFile(h) ? { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 } : { PreToolUse: 1, PostToolUse: 2, UserPromptSubmit: 1 });
   }
   H.unregister({ homedir: h, env: ENV });
   for (const f of [claudeFile(h), codexFile(h)]) {
@@ -95,7 +95,7 @@ test('두 번 등록해도 우리 항목은 이벤트·matcher마다 하나다',
   assert.deepEqual(count(read(claudeFile(h)), 'orca-live-view'), { PreToolUse: 1, PostToolUse: 2, PostToolUseFailure: 1, UserPromptSubmit: 1 });
 });
 
-test('등록하면 Claude Code에 Bash 항목 셋(Pre·Post·PostFailure, matcher "Bash")이 생기고 Codex에는 없다', () => {
+test('등록하면 Claude Code에 Bash 항목 셋(Pre·Post·PostFailure, matcher "Bash"), Codex에 둘(Pre·Post, matcher "^Bash$")이 생긴다', () => {
   const h = homedir();
   reg(h);
   const bashHook = { type: 'command', command: NODE, args: [path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-bash-hook.js')], timeout: 10 };
@@ -105,7 +105,27 @@ test('등록하면 Claude Code에 Bash 항목 셋(Pre·Post·PostFailure, matche
     assert.equal(g.length, 1, ev);
     assert.deepEqual(g[0].hooks, [bashHook]);
   }
-  assert.ok(!JSON.stringify(read(codexFile(h))).includes('orca-bash-hook'));
+  const codex = read(codexFile(h));
+  const codexBash = `"${NODE}" "${path.join(orcaHomeOf(h), 'hooks', 'hooks', 'orca-bash-hook.js')}"`;
+  for (const ev of ['PreToolUse', 'PostToolUse']) {
+    const g = codex.hooks[ev].filter((x) => x.matcher === '^Bash$');
+    assert.equal(g.length, 1, ev);
+    assert.deepEqual(g[0].hooks, [{ type: 'command', command: codexBash, timeout: 10 }]);
+  }
+  assert.ok(!codex.hooks.PostToolUseFailure);
+});
+
+test('status: Codex에 Bash 항목이 없는 예전 등록은 outdated, 다시 등록하면 current', () => {
+  const h = homedir();
+  reg(h);
+  const json = read(codexFile(h));
+  for (const ev of ['PreToolUse', 'PostToolUse']) json.hooks[ev] = json.hooks[ev].filter((g) => g.matcher !== '^Bash$');
+  if (!json.hooks.PreToolUse.length) delete json.hooks.PreToolUse;
+  fs.writeFileSync(codexFile(h), JSON.stringify(json));
+  const st = () => H.status({ homedir: h, env: ENV, home: orcaHomeOf(h) }).find((x) => x.agent === 'Codex').state;
+  assert.equal(st(), 'outdated');
+  reg(h);
+  assert.equal(st(), 'current');
 });
 
 test('해제하면 PostToolUseFailure 등 Bash 항목도 모두 지운다', () => {

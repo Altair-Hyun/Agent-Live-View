@@ -273,7 +273,7 @@ test('Bash 훅 스크립트: 깨진 stdin이어도 출력 없이 exit 0', () => 
   assert.equal(r.stderr, '');
 });
 
-test('Bash 훅: workspaces.json에 없는 레포는 git을 부르지 않고, 명령에 직접 나온 파일만 본다', async () => {
+test('Bash 훅: workspaces.json에 없는 레포는 git을 부르지 않고, 이름이 나온 파일과 훑어서 찾은 파일을 낸다', async () => {
   const { home, repo, stop, opt } = bashSetup({ trust: false, files: ['a.txt', 'b.txt'] });
   try {
     const cmd = 'sed -i.bak s/a/z/ ./a.txt';
@@ -281,8 +281,8 @@ test('Bash 훅: workspaces.json에 없는 레포는 git을 부르지 않고, 명
     fs.writeFileSync(path.join(repo, 'a.txt'), 'zz\n'); // loose는 크기·시각으로 거르니 크기도 바꾼다
     fs.writeFileSync(path.join(repo, 'b.txt'), 'z\n'); // 이름이 안 나온 파일
     const out = await handle(bashInput('PostToolUse', repo, cmd), opt);
-    assert.equal(out.length, 1);
-    assert.equal(path.basename(inboxEvents(home)[0].file), 'a.txt');
+    assert.equal(out.length, 2);
+    assert.deepEqual(inboxEvents(home).map((e) => path.basename(e.file)), ['a.txt', 'b.txt']);
   } finally { stop(); }
 });
 
