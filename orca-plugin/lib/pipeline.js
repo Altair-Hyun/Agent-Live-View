@@ -13,6 +13,7 @@ const { describeOp, loadMarks, saveMarks, marksFile, resetMarks, projectRoot: sh
 const { UI_FILE_RE } = require('../shared/lib/devserver');
 const history = require('../shared/lib/history');
 const { inboxDir } = require('./home');
+const { HTML_RE } = require('./static-files');
 
 const STALE_MS = 60_000;
 const BASH_TYPING_MAX = 5; // 한 Bash가 바꾼 파일이 이보다 많으면 타이핑 없이 결과만
@@ -53,7 +54,8 @@ function normalizeEvent(ev) {
  *   focused: () => string|null, workspaceFor: (root: string) => Promise<string|null>,
  *   agentWorkspace?: (ids: { session: string|null, pane: string|null }) => Promise<string|null>,
  *   proxies: { ensure(origin: string, root: string): Promise<{origin: string, viewers: number}>, broadcast(root: string, ev: object): void },
- *   browser: { ensure(a: object): Promise<{action: string, url: string|null}> },
+ *   browser: { ensure(a: object): Promise<{action: string, url: string|null}>, reload?(a: object): Promise<boolean> },
+ *   statics?: { urlFor(root: string, file: string): Promise<string|null>, originOf(root: string): Promise<string|null> },
  *   openPanel: () => Promise<void>, log?: (s: string) => void, now?: () => number,
  *   path?: typeof nodePath, projectRoot?: (dir: string) => string,
  * }} deps
@@ -154,10 +156,19 @@ function createPipeline(deps) {
     if (sid) { if (!rootsBySession.has(sid)) rootsBySession.set(sid, new Set()); rootsBySession.get(sid).add(root); }
     const { ops } = change;
 
+    const canOpen = workspaceId !== null && s.openBrowser; // Orca 워크스페이스가 아니면 열 곳이 없다
+    let previewUrl = ev.preview_url || null;
+    let fromFiles = false; // 개발 서버 없이 파일 서버로 연 화면: HMR이 없으니 고칠 때마다 다시 읽는다
+    if (!previewUrl && canOpen && deps.statics) {
+      try {
+        if (HTML_RE.test(change.file)) fromFiles = !!(previewUrl = await deps.statics.urlFor(root, change.file));
+        else if (UI_FILE_RE.test(change.file)) await reloadWeb(root, workspaceId, await deps.statics.originOf(root));
+      } catch (e) { log(`파일 서버 오류: ${e.message}`); }
+    }
     let preview = null;
-    try { preview = ev.preview_url ? new URL(ev.preview_url).origin : null; } catch { /* 주소 아님 */ }
-    // 브라우저 칸을 먼저: 번호가 그 화면으로 가게(VS Code와 같은 순서). Orca 워크스페이스가 아니면 열 곳이 없다
-    if (preview && workspaceId !== null && s.openBrowser) await openWeb(root, workspaceId, ev.preview_url, preview);
+    try { preview = previewUrl ? new URL(previewUrl).origin : null; } catch { /* 주소 아님 */ }
+    // 브라우저 칸을 먼저: 번호가 그 화면으로 가게(VS Code와 같은 순서)
+    if (preview && canOpen) await openWeb(root, workspaceId, previewUrl, preview, fromFiles);
     const { fresh, all } = recordMarks(root, change, ops, label, color, rel);
     if (ops.length) recordHistory(ev, change, root, fresh, preview);
     lastShown.set(raw.file, change.after); // 다음 이벤트의 changesFromEvent는 이벤트에 적힌 경로로 찾는다
@@ -190,12 +201,21 @@ function createPipeline(deps) {
   }
 
   /** 중계 서버는 프로젝트(번호) 단위, 브라우저 칸은 그 파일의 워크스페이스에 연다 */
-  async function openWeb(root, workspace, devUrl, origin) {
+  async function openWeb(root, workspace, devUrl, origin, reload) {
     try {
       const proxy = await deps.proxies.ensure(origin, root);
       rootByOrigin.set(origin, root);
-      const r = await deps.browser.ensure({ root: workspace, devUrl, proxy });
+      const r = await deps.browser.ensure(reload ? { root: workspace, devUrl, proxy, reload } : { root: workspace, devUrl, proxy });
       if (r.action === 'fallback') { fallback = r.url; deps.post('state', { fallbackUrl: r.url }); }
+    } catch (e) { log(`브라우저 칸 오류: ${e.message}`); }
+  }
+
+  /** 파일 서버로 연 화면을 지금 주소 그대로 다시 읽는다(같은 프로젝트의 CSS·JS가 바뀌었을 때) */
+  async function reloadWeb(root, workspace, origin) {
+    if (!origin || !deps.browser.reload) return;
+    try {
+      const proxy = await deps.proxies.ensure(origin, root);
+      await deps.browser.reload({ root: workspace, proxy });
     } catch (e) { log(`브라우저 칸 오류: ${e.message}`); }
   }
 

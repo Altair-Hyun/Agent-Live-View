@@ -88,3 +88,20 @@ test('개발 서버 경로가 //로 시작해도(//evil.example/x) 중계 주소
   assert.equal(r.url, 'http://127.0.0.1:60001//evil.example/x?y=1');
   assert.equal(new URL(cli.calls[1][1]).origin, 'http://127.0.0.1:60001');
 });
+
+test('reload: 파일 서버 화면은 이미 보고 있어도(viewers>0) 그 탭을 새 파일 주소로 다시 연다', async () => {
+  const cli = fakeCli({ tabs: [{ page: 'p1', url: 'http://127.0.0.1:60001/a.html' }] });
+  const b = createBrowser({ cli, storage: memStorage({ relayOrigins: ['http://127.0.0.1:60001'] }) });
+  const r = await b.ensure({ root: '/r', devUrl: 'http://127.0.0.1:61000/docs/b.html', proxy: proxy(undefined, 1), reload: true });
+  assert.deepEqual(r, { action: 'reused', url: 'http://127.0.0.1:60001/docs/b.html' });
+  assert.deepEqual(cli.calls, [['tabList', '/r'], ['goto', 'p1', 'http://127.0.0.1:60001/docs/b.html']]);
+});
+
+test('reload(): 같은 중계 주소의 탭을 지금 주소 그대로 다시 읽고, 없거나 CLI가 없으면 false', async () => {
+  const cli = fakeCli({ tabs: [{ page: 'pX', url: 'https://example.com/' }, { page: 'p1', url: 'http://127.0.0.1:60001/a.html?x=1' }] });
+  const b = createBrowser({ cli, storage: memStorage() });
+  assert.equal(await b.reload({ root: '/r', proxy: proxy() }), true);
+  assert.deepEqual(cli.calls, [['tabList', '/r'], ['goto', 'p1', 'http://127.0.0.1:60001/a.html?x=1']]);
+  assert.equal(await b.reload({ root: '/r', proxy: proxy('http://127.0.0.1:60002') }), false);
+  assert.equal(await createBrowser({ cli: null, storage: memStorage() }).reload({ root: '/r', proxy: proxy() }), false);
+});
