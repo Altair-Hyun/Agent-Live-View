@@ -67,9 +67,14 @@
   /** 묶음(Bash 한 번에 여러 파일)은 첫 파일만 화면을 가져온다. 묶음이 아니면 늘 */
   const takesFocus = (play) => !(play.batch && play.batch.index > 0);
 
-  /** 묶음의 첫 파일에만 상태 줄 안내 */
-  const batchNote = (play) => (play.batch && play.batch.index === 0
-    ? `${play.label} · Bash 한 번에 파일 ${play.batch.count}개 → 결과만 보여 줌` : null);
+  /** 묶음의 첫 파일에만 상태 줄 안내. 훅이 상한에 걸려 일부만 보냈으면(total > count) 그렇다고 알린다 */
+  function batchNote(play) {
+    const b = play.batch;
+    if (!b || b.index !== 0) return null;
+    return b.total > b.count
+      ? `${play.label} · Bash 한 번에 파일 ${b.total}개 중 ${b.count}개만 보여 줌`
+      : `${play.label} · Bash 한 번에 파일 ${b.count}개 → 결과만 보여 줌`;
+  }
 
   return { timeline, changedLines, shouldAnimate, speedFor, lineOf, takesFocus, batchNote };
 });

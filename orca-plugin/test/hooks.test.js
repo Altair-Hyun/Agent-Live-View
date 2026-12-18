@@ -175,7 +175,7 @@ test('Bash 훅: Pre → 명령 → Post면 바뀐 파일마다 Write 이벤트, 
     assert.equal(ev.original, 'a\n');
     assert.equal(ev.snapshots[ev.file], 'b\n');
     assert.equal(path.basename(ev.file), 'a.txt');
-    assert.deepEqual(ev.bash, { id: 'toolu_1', command: cmd, count: 1, index: 0 });
+    assert.deepEqual(ev.bash, { id: 'toolu_1', command: cmd, count: 1, total: 1, index: 0 });
     assert.deepEqual(ev.orca, { session: 'S1', pane: null });
     assert.deepEqual(fs.readdirSync(path.join(home, 'bash')), []);
   } finally { stop(); }
@@ -245,6 +245,24 @@ test('Bash 훅: 파일 셋이면 ts가 index만큼 늘고 count는 3', async () 
     assert.deepEqual(evs.map((e) => e.ts), [1000, 1001, 1002]);
     assert.deepEqual(evs.map((e) => e.bash.index), [0, 1, 2]);
     assert.ok(evs.every((e) => e.bash.count === 3));
+  } finally { stop(); }
+});
+
+test('Bash 훅: 한 명령이 새 파일 1,000개를 만들면 이벤트는 200개, 모두 count 200·total 1,000이고 Post는 빨리 끝난다', async () => {
+  const { home, repo, stop, opt } = bashSetup();
+  try {
+    const cmd = 'python gen.py';
+    await handle(bashInput('PreToolUse', repo, cmd), opt);
+    fs.mkdirSync(path.join(repo, 'out'));
+    for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(repo, 'out', `f${String(i).padStart(4, '0')}.txt`), `${i}\n`);
+    const t0 = Date.now();
+    const out = await handle(bashInput('PostToolUse', repo, cmd), opt);
+    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
+    assert.equal(out.length, 200);
+    const evs = inboxEvents(home);
+    assert.equal(evs.length, 200);
+    assert.ok(evs.every((e) => e.bash.count === 200 && e.bash.total === 1000));
+    assert.deepEqual(evs.map((e) => e.bash.index), [...Array(200).keys()]);
   } finally { stop(); }
 });
 
