@@ -1,156 +1,24 @@
 // Bash 명령이 바꾼 파일 잡기.
-// 1부(순수): 명령 글자에서 경로 뽑기, git 기록(reflog) 가리기.
-// 2부: 명령 직전(takeBefore)과 직후(changesAfter)의 관련 레포 git status·파일 내용 비교. 레포에는 아무것도 쓰지 않는다.
+// 1부(순수): git 기록(reflog) 가리기. 명령 글자에서 경로 뽑기는 bash-words.js.
+// 2부: 명령 직전(takeBefore)과 직후(findChanges)의 관련 레포 git status·파일 내용 비교. 레포에는 아무것도 쓰지 않는다.
 //      git은 Orca 워크스페이스가 든 레포에서만 부른다(Pre 훅은 사용자 승인 전에 돌고, git은 레포 설정의 프로그램을 돌릴 수 있다).
+//      한 명령에 드는 일은 레포 상태와 상관없이 상한이 있다(아래 값들). 넘으면 찾은 데까지만 낸다.
 'use strict';
 const cp = require('child_process'); // cp.execFileSync로 부른다(테스트가 git 호출을 센다)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathsInCommand, bareWordsInCommand } = require('./bash-words');
 
 const MAX_REPOS = 6;
-const MAX_FILE_BYTES = 256 * 1024;
-const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
-
-const SEPARATORS = new Set([' ', '\t', '\n', '\r', ';', '&', '|', '>', '<', '(', ')']);
-
-/** 셸 따옴표를 풀며 낱말로 끊는다. 셸 해석기가 아니라 경로 후보만 찾으면 된다. win32는 \는 경로 구분자라 이스케이프가 아니다 */
-function splitWords(command, win32) {
-  return scanWords(command, win32).map((x) => x.w);
-}
-
-/** splitWords와 같되 낱말마다 { w, redir }: redir은 >·>>·>|·&>·<(앞의 fd 번호 포함) 뒤에 온 대상. >&2·2>&1 같은 복제는 대상이 아니다 */
-function scanWords(command, win32) {
-  const words = [];
-  let pending = false; // 방금 리다이렉트 연산자를 봤다: 다음 낱말이 그 대상
-  let cur = '';
-  let has = false; // '' 같은 빈 따옴표도 낱말로 센다(나중에 빈 글자라 걸러진다)
-  let quote = null;
-  const heredocs = []; // 같은 줄에서 연 heredoc들 { delim, dash }. 줄이 끝나면 본문을 건너뛴다
-  const flush = () => { if (has && cur) { words.push({ w: cur, redir: pending }); pending = false; } cur = ''; has = false; };
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (quote === "'") {
-      if (c === "'") quote = null; else cur += c;
-    } else if (quote === '"') {
-      if (c === '"') quote = null;
-      else if (c === '\\' && !win32 && command[i + 1] === '\n') i++; // 줄 잇기: 둘 다 버린다
-      else if (c === '\\' && !win32 && i + 1 < command.length) cur += command[++i];
-      else cur += c;
-    } else if (c === "'" || c === '"') {
-      quote = c; has = true;
-    } else if (c === '\\' && !win32 && command[i + 1] === '\n') {
-      flush(); i++; // 줄 잇기는 낱말 구분
-    } else if (c === '\\' && !win32 && i + 1 < command.length) {
-      cur += command[++i]; has = true;
-    } else if (c === '<' && command[i + 1] === '<') {
-      flush();
-      if (command[i + 2] === '<') { i += 2; continue; } // <<< here-string은 heredoc이 아니다
-      let j = i + 2;
-      const dash = command[j] === '-';
-      if (dash) j++;
-      while (command[j] === ' ' || command[j] === '\t') j++;
-      let delim = '';
-      for (; j < command.length && !SEPARATORS.has(command[j]); j++) {
-        if (command[j] !== "'" && command[j] !== '"' && command[j] !== '\\') delim += command[j];
-      }
-      if (delim) heredocs.push({ delim, dash });
-      i = j - 1;
-    } else if (c === '>' || c === '<') {
-      if (/^\d+$/.test(cur) && cur) { cur = ''; has = false; } // 2> 의 2: fd 번호는 낱말이 아니다
-      flush();
-      let j = i + 1;
-      if (c === '>' && (command[j] === '>' || command[j] === '|')) j++;
-      const dup = command[j] === '&' && /[\d-]/.test(command[j + 1] || ''); // >&2, 2>&1, >&-
-      if (dup) {
-        j++;
-        while (/[\d-]/.test(command[j] || '')) j++;
-        pending = false;
-      } else {
-        let k = j;
-        while (command[k] === ' ' || command[k] === '\t') k++;
-        pending = command[k] !== '(' && k < command.length; // <(…)·>(…)는 프로세스 치환
-      }
-      i = j - 1;
-    } else if (c === '\n' && heredocs.length) {
-      flush();
-      let pos = i + 1;
-      for (const { delim, dash } of heredocs.splice(0)) {
-        while (pos < command.length) {
-          let end = command.indexOf('\n', pos);
-          if (end < 0) end = command.length;
-          let l = command.slice(pos, end);
-          if (dash) l = l.replace(/^\t+/, '');
-          pos = Math.min(end + 1, command.length);
-          if (l === delim) break;
-        }
-      }
-      i = pos - 1;
-    } else if (SEPARATORS.has(c)) {
-      flush();
-      if (c !== ' ' && c !== '\t') pending = false;
-    } else {
-      cur += c; has = true;
-    }
-  }
-  flush();
-  return words;
-}
-
-/** 명령 글자에 나온 경로를 절대 경로로. 중복 없이 나온 순서. 상대 경로는 cd를 따르지 않고 cwd 기준 */
-function pathsInCommand(command, cwd, { homedir = os.homedir(), platform = process.platform } = {}) {
-  const win32 = platform === 'win32';
-  const P = win32 ? path.win32 : path.posix;
-  const out = [];
-  for (const { w: word, redir } of scanWords(String(command || ''), win32)) {
-    let w = word;
-    if (redir && !/[$`*?[]/.test(w) && !w.startsWith('-')) { // 리다이렉트 대상은 /가 없어도 경로
-      const abs = P.resolve(cwd, w);
-      if (!out.includes(abs)) out.push(abs);
-      continue;
-    }
-    if (w.startsWith('-')) {
-      const eq = w.indexOf('=');
-      if (eq < 0) continue;
-      w = w.slice(eq + 1);
-    }
-    if (!w || w.includes('://')) continue;
-    // 홈: ~, ~/…, $HOME, $HOME/…, ${HOME}, ${HOME}/… (맨몸 ~·$HOME도 홈 폴더로 푼다)
-    const home = /^(?:~|\$HOME|\$\{HOME\})(?:[\\/](.*))?$/.exec(w);
-    let abs;
-    if (home && (home[1] !== undefined || !w.includes('/'))) {
-      abs = P.resolve(homedir, home[1] || '.');
-    } else {
-      let x = w;
-      if (win32) {
-        const g = /^\/([A-Za-z])(?:\/(.*))?$/.exec(x); // /c/w/b.txt → C:\w\b.txt
-        if (g) x = `${g[1].toUpperCase()}:/${g[2] || ''}`;
-      }
-      const looksLikePath = x.includes('/') || (win32 && (x.includes('\\') || /^[A-Za-z]:/.test(x)));
-      if (!looksLikePath) continue;
-      abs = P.resolve(cwd, x);
-    }
-    if (!out.includes(abs)) out.push(abs);
-  }
-  return out;
-}
-
-/**
- * /가 없는 맨 낱말(옵션·대입·글롭·셸 기호가 든 것과 리다이렉트 대상은 뺀다)을 cwd 기준 절대 경로로.
- * 믿는 레포 밖에서 `sed -i s/a/z/ b.txt`의 b.txt 같은 파일을 찾는 후보(실제 파일인지는 부르는 쪽이 본다)
- */
-function bareWordsInCommand(command, cwd, { platform = process.platform } = {}) {
-  const win32 = platform === 'win32';
-  const P = win32 ? path.win32 : path.posix;
-  const out = [];
-  for (const { w, redir } of scanWords(String(command || ''), win32)) {
-    if (redir || w.startsWith('-') || w === '.' || w === '..') continue;
-    if (/[\\/=:$`*?[\]{}!~#<>|&;()"'\s]/.test(w)) continue;
-    const abs = P.resolve(cwd, w);
-    if (!out.includes(abs)) out.push(abs);
-  }
-  return out;
-}
+const MAX_FILE_BYTES = 256 * 1024; // Pre가 적어 두는 내용: 파일당
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024; // 〃 스냅숏 합계. Post는 이보다 큰 파일을 읽지 않는다
+const MAX_STATUS_ENTRIES = 2000; // Pre가 레포 하나에서 적어 두는 status 항목. 넘으면 그 레포는 tooBig(Post가 status로 비교하지 않음)
+const MAX_EVENTS = 200; // Post가 한 명령에서 내는 파일 수
+const MAX_READ_BYTES = 8 * 1024 * 1024; // Post가 읽는 후 내용 합계
+const BUDGET_MS = 3000; // Pre·Post 각각의 시간 상한. git 한 번의 시간 제한도 남은 시간을 넘지 않는다
+const GIT_TIMEOUT_MS = 3000; // git 한 번(넘으면 SIGKILL)
+const CAT_FILE_TIMEOUT_MS = 5000; // cat-file --batch 한 번(내용을 많이 낸다)
 
 /** 명령 동안 .git/logs/HEAD에 새로 붙은 줄: 'none'(없음) | 'commit'(커밋만) | 'other'(pull·reset·checkout 등 하나라도) */
 function classifyReflog(text) {
@@ -171,19 +39,38 @@ const STATUS = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ig
 // 커밋 이름(sha1·sha256)만 쓴다. 스냅숏 파일을 고쳐 git에 옵션(--output=… 등)을 끼우지 못하게
 const HEAD_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
-// 사용자 환경에 있으면 :(literal) 범위 pathspec이 깨진다(Windows는 이름 대소문자를 가리지 않아 대문자로 비교)
-const PATHSPEC_ENV = new Set(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
+// git에 넘기지 않는 사용자 환경 변수(Windows는 이름 대소문자를 가리지 않아 대문자로 비교)
+const DROP_ENV = new Set([
+  // 있으면 :(literal) 범위 pathspec이 깨진다
+  'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS',
+  // git 훅 안에서 시작한 에이전트 등에 남아 있으면 -C로 준 폴더가 아닌 레포·index·객체를 본다
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+]);
 
-/** git 한 번: 셸 없음, --no-optional-locks(index도 안 건드림), 부분 클론의 내려받기 없음. stdin은 input이 있을 때만. 실패면 던진다 */
-function git(root, args, { input, encoding = 'utf8' } = {}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !PATHSPEC_ENV.has(k.toUpperCase())));
+/** 시간 상한. left(): 남은 ms(0 이하면 끝) */
+function clockOf(budgetMs, now) {
+  const end = now() + budgetMs;
+  return { left: () => end - now(), over: () => now() >= end };
+}
+/** git 한 번에 줄 시간 제한: 그 명령의 상한과 남은 시간 중 짧은 쪽(0 이하면 부르지 않는다) */
+const timeoutFor = (clock, limit) => Math.min(limit, Math.floor(clock.left()));
+
+/**
+ * git 한 번: 셸 없음, --no-optional-locks(index도 안 건드림), 부분 클론의 내려받기 없음, 시간 제한(넘으면 SIGKILL).
+ * stdin은 input이 있을 때만. 실패·시간 초과면 던진다
+ */
+function git(root, args, { input, encoding = 'utf8', timeout = GIT_TIMEOUT_MS } = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !DROP_ENV.has(k.toUpperCase())));
   return cp.execFileSync('git', ['--no-optional-locks', '-C', root, ...args], {
     input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], windowsHide: true, encoding,
-    maxBuffer: 64 * 1024 * 1024, env: { ...env, GIT_NO_LAZY_FETCH: '1' },
+    maxBuffer: 64 * 1024 * 1024, env: { ...env, GIT_NO_LAZY_FETCH: '1' }, timeout, killSignal: 'SIGKILL',
   });
 }
-function tryGit(root, args) {
-  try { return git(root, args); } catch { return null; }
+/** 남은 시간 안에서 git 한 번. 시간이 없거나 실패·시간 초과면 null */
+function tryGit(root, args, clock) {
+  const timeout = timeoutFor(clock, GIT_TIMEOUT_MS);
+  if (timeout <= 0) return null;
+  try { return git(root, args, { timeout }); } catch { return null; }
 }
 
 function statOf(p) {
@@ -234,13 +121,16 @@ function nestedGit(root, p) {
   return false;
 }
 
-/** dir가 든 레포 { root, gitDir, commonDir, head }. git이 아니거나 git이 없으면 null */
-function findRepo(dir) {
+/** dir가 든 레포 { root, gitDir, commonDir, head }. git이 아니거나 git이 없거나 시간 안에 못 알아내면 null */
+function findRepo(dir, clock) {
+  const timeout = timeoutFor(clock, GIT_TIMEOUT_MS);
+  if (timeout <= 0) return null;
   let out;
   try {
-    out = git(dir, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir', '--verify', '-q', 'HEAD']);
+    out = git(dir, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir', '--verify', '-q', 'HEAD'], { timeout });
   } catch (e) {
-    out = typeof e.stdout === 'string' ? e.stdout : ''; // 첫 커밋 전이면 HEAD만 빠지고 종료 코드 1(앞 세 줄은 나온다)
+    // 첫 커밋 전이면 HEAD만 빠지고 종료 코드 1(앞 세 줄은 나온다). 시간 초과(SIGKILL) 등에 반쯤 나온 글은 쓰지 않는다
+    out = e && e.status === 1 && typeof e.stdout === 'string' ? e.stdout : '';
   }
   const [top, gitDir, commonDir, head] = out.split(/\r?\n/);
   if (!top || !gitDir || !commonDir) return null;
@@ -295,61 +185,74 @@ function fileSnap(abs, budget) {
  * 명령 직전 스냅숏(JSON으로 다른 프로세스에 넘긴다). trusted: Orca 워크스페이스 실제 경로들.
  * 관련 레포: cwd의 레포가 먼저, 그다음 명령 글자의 경로 순으로 믿는 레포 6개까지. git은 믿는 워크스페이스 안의 폴더에서만
  * 부르고, 찾은 최상위는 어떤 워크스페이스가 그와 같거나 그 안일 때만 믿는다. 워크스페이스가 모두 레포의 하위 폴더면 그
- * 폴더들(scope)만 git으로 본다(큰 레포 전체를 훑지 않게). 레포를 못 찾았거나, 믿지 않거나, 범위 밖인 경로는 폴더가 아닌 것만
- * loose로 직접 본다.
+ * 폴더들(scope)만 git으로 본다(큰 레포 전체를 훑지 않게). 명령에 이름이 나온 파일(폴더가 아닌 것) 가운데 믿는 레포가 찍지
+ * 못한 것(레포 밖·믿지 않음·범위 밖·시간 초과·tooBig)은 loose로 직접 본다. 전체 시간은 budgetMs까지.
  */
-function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted = [] } = {}) {
+function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted = [], budgetMs = BUDGET_MS, now = Date.now } = {}) {
   const snap = { v: 1, at, cwd, repos: [], loose: {} };
   try {
+    const clock = clockOf(budgetMs, now);
     const spaces = spacesOf(trusted);
-    const found = []; // 믿는 레포
-    const known = []; // 찾은 최상위 { root, ok, scope }. 믿지 않는 레포도 적어 두어 그 안에서 git을 다시 부르지 않는다
+    const found = []; // 믿는 레포(known 항목)
+    const known = []; // 찾은 최상위 { root, ok, scope, repo, state }. 믿지 않는 레포도 적어 두어 그 안에서 git을 다시 부르지 않는다
     const notRepo = new Set();
-    const loose = [];
     // 범위(NFC, git이 주는 꼴) 안인가: 무엇을 잡을지 정할 뿐 믿음 판단은 아니라 NFC로 맞춘다
     const covers = (k, real) => k.ok && (k.scope === null || k.scope.some((s) => insideNfc(path.join(k.root, s), real)));
-    const inTrustedRepo = (dir) => { // 믿는 레포의 범위 안이면 true
+    const repoOf = (dir) => { // dir를 범위 안에 두는 믿는 레포(known 항목). 없으면 null
       const real = realDir(dir);
       const hit = known.find((k) => within(k.root, real) && !nestedGit(k.root, real));
-      if (hit) return covers(hit, real);
+      if (hit) return covers(hit, real) ? hit : null;
       // 6개를 넘는 레포의 파일도 loose로 직접 본다
-      if (notRepo.has(real) || found.length >= MAX_REPOS || !spaces.some((w) => within(w, real))) return false;
-      const repo = findRepo(real);
-      if (!repo) { notRepo.add(real); return false; }
+      if (notRepo.has(real) || found.length >= MAX_REPOS || !spaces.some((w) => within(w, real))) return null;
+      const repo = findRepo(real, clock);
+      if (!repo) { notRepo.add(real); return null; }
       let k = known.find((x) => x.root === repo.root);
       if (!k) {
         const rels = spaces.filter((w) => within(repo.root, w)) // 범위: R 깊이 뒤의 조각들, git 출력과 맞추려고 NFC로
           .map((w) => pieces(w).slice(pieces(repo.root).length).map(nfc).join('/'));
-        k = { root: repo.root, ok: rels.length > 0, scope: rels.includes('') ? null : [...new Set(rels)].sort() };
+        const scope = rels.includes('') ? null : [...new Set(rels)].sort();
+        k = { root: repo.root, ok: rels.length > 0, scope, repo: { ...repo, scope }, state: null };
         known.push(k);
-        if (k.ok) found.push({ ...repo, scope: k.scope });
+        if (k.ok) found.push(k);
       }
-      return covers(k, real);
+      return covers(k, real) ? k : null;
     };
-    const cwdCovered = typeof cwd === 'string' && isDir(cwd) ? inTrustedRepo(cwd) : false;
+    const cwdDir = typeof cwd === 'string' && isDir(cwd);
+    const cwdRepo = cwdDir ? repoOf(cwd) : null;
     let paths = [];
     try { paths = pathsInCommand(command, cwd, { homedir, platform }); } catch { /* cwd가 이상하면 경로 없이 */ }
+    const named = []; // 명령에 이름이 나온 파일 { p, k }: k는 그 파일을 덮는 믿는 레포(없으면 null)
     for (const p of paths) {
       const dir = isDir(p) ? p : isDir(path.dirname(p)) ? path.dirname(p) : null; // 둘 다 없으면 sed 식 같은 헛것
-      if (dir && !inTrustedRepo(dir) && dir !== p) loose.push(p);
-    }
-    // 믿는 레포 밖 cwd의 맨 파일 이름(b.txt): 지금 있는 파일이면 loose로. 레포 안이면 git이 이미 본다
-    if (!cwdCovered && typeof cwd === 'string' && isDir(cwd)) {
-      let bare = [];
-      try { bare = bareWordsInCommand(command, cwd, { platform }).slice(0, 64); } catch { /* 없는 셈 */ }
-      for (const p of bare) if (!loose.includes(p) && statOf(p)?.isFile()) loose.push(p);
+      if (!dir) continue;
+      const k = repoOf(dir); // 폴더여도 부른다: cd /다른/레포 && … 의 레포를 찾는다
+      if (dir !== p) named.push({ p, k });
     }
     const budget = { left: MAX_TOTAL_BYTES };
-    for (const repo of found) {
-      const logs = logSizes(repo);
-      const out = tryGit(repo.root, [...STATUS, ...pathspecs(repo.scope)]);
-      if (out === null) continue;
+    for (const k of found) {
+      const logs = logSizes(k.repo);
+      const out = tryGit(k.root, [...STATUS, ...pathspecs(k.scope)], clock);
+      if (out === null) continue; // 시간 초과·오류: 이 레포는 찍지 않는다(이름이 나온 파일은 아래에서 loose로)
+      const rels = statusPaths(out);
+      if (rels.length > MAX_STATUS_ENTRIES) { // 다 적으면 스냅숏이 커지고, 일부만 적으면 나머지가 Post에서 새 파일로 보인다
+        k.state = 'tooBig';
+        snap.repos.push({ ...k.repo, tooBig: true, files: {}, logs });
+        continue;
+      }
       const files = Object.create(null); // 파일 이름이 __proto__여도 여느 키처럼
-      for (const rel of statusPaths(out)) {
-        const s = fileSnap(path.join(repo.root, rel), budget);
+      for (const rel of rels) {
+        const s = fileSnap(path.join(k.root, rel), budget);
         if (s) files[rel] = s;
       }
-      snap.repos.push({ ...repo, files, logs });
+      k.state = 'snapped';
+      snap.repos.push({ ...k.repo, files, logs });
+    }
+    const loose = new Set(named.filter(({ k }) => !k || k.state !== 'snapped').map(({ p }) => p));
+    // 믿는 레포가 찍지 못한 cwd의 맨 파일 이름(b.txt): 지금 있는 파일이면 loose로. 찍었으면 git이 이미 본다
+    if (cwdDir && !(cwdRepo && cwdRepo.state === 'snapped')) {
+      let bare = [];
+      try { bare = bareWordsInCommand(command, cwd, { platform }).slice(0, 64); } catch { /* 없는 셈 */ }
+      for (const p of bare) if (statOf(p)?.isFile()) loose.add(p);
     }
     for (const p of loose) {
       const s = fileSnap(p, budget);
@@ -375,17 +278,18 @@ function readRange(file, start, end) {
 
 /**
  * 명령 전 HEAD의 내용들(그때 깨끗했던 파일의 전)을 git 한 번(cat-file --batch)으로.
- * 그때 없던 파일·HEAD 없음은 '', 파일당 상한을 넘었거나 못 읽었으면 null(전 모름).
+ * 그때 없던 파일·HEAD 없음은 '', 파일당 상한을 넘었거나 못 읽었거나 시간 안에 못 받았으면 null(전 모름).
  */
-function blobsAt(root, head, rels) {
+function blobsAt(root, head, rels, clock) {
   const out = new Map(rels.map((rel) => [rel, head ? null : '']));
   // 입력이 줄 단위이고 줄 끝 \r도 떼므로 \n·\r가 든 이름은 못 묻는다(전 모름)
   const asked = head ? rels.filter((rel) => !/[\r\n]/.test(rel)) : [];
-  if (!asked.length) return out;
+  const timeout = timeoutFor(clock, CAT_FILE_TIMEOUT_MS);
+  if (!asked.length || timeout <= 0) return out;
   let buf;
   try {
     const input = Buffer.from(asked.map((rel) => `${head}:${rel}\n`).join('')); // 글자 input은 encoding으로 바뀌어 Buffer로 준다
-    buf = git(root, ['cat-file', '--batch'], { input, encoding: 'buffer' });
+    buf = git(root, ['cat-file', '--batch'], { input, encoding: 'buffer', timeout });
   } catch {
     return out;
   }
@@ -414,11 +318,11 @@ function scopeIn(root, scope) {
   return ok ? scope : undefined;
 }
 
-/** 지금 보통 파일이고 합계 상한 이하이며 크기·수정 시각이 전과 다르면 true(지워졌거나 폴더면 false) */
+/** 지금 보통 파일이고 합계 상한 이하이며 크기·수정 시각이 전과 다르면 그 stat(지워졌거나 폴더면 null) */
 function touched(abs, pre) {
   const st = statOf(abs);
-  if (!st || !st.isFile() || st.size > MAX_TOTAL_BYTES) return false;
-  return !(pre?.exists && pre.size === st.size && pre.mtimeMs === st.mtimeMs);
+  if (!st || !st.isFile() || st.size > MAX_TOTAL_BYTES) return null;
+  return pre?.exists && pre.size === st.size && pre.mtimeMs === st.mtimeMs ? null : st;
 }
 
 const snapText = (pre) => (pre.exists ? (typeof pre.text === 'string' ? pre.text : null) : ''); // 그때 없던 파일은 ''
@@ -433,67 +337,104 @@ function pair(abs, before) {
   return { file: abs, before, after };
 }
 
-/** 레포 하나의 바뀐 파일(상대 경로 순). git 명령(커밋만 빼고)이 돌았으면 통째로 []. spaces가 있으면 믿는 최상위만 */
-function repoChanges(repo, spaces) {
+/**
+ * 바뀐 듯한 파일들(items: { abs, size, before })을 차례로 읽어 run.out에 더한다. 낼 개수가 찼거나, 읽을 바이트가 모자라거나,
+ * 시간이 다 되면 그 자리에서 읽기를 멈춘다(run.reading = false). 읽고 보니 같거나 바이너리면 run.total에서 뺀다. 본 개수를 돌려준다
+ */
+function take(run, items) {
+  let i = 0;
+  for (; i < items.length; i++) {
+    const { abs, size, before } = items[i];
+    if (!run.reading || run.out.length >= run.max || size > run.readLeft || run.clock.over()) { run.reading = false; break; }
+    run.readLeft -= size;
+    const c = pair(abs, before);
+    if (c) run.out.push(c); else run.total--;
+  }
+  return i;
+}
+
+/**
+ * 레포 하나의 바뀐 파일을 run에 더한다(상대 경로 순). git 명령(커밋만 빼고)이 돌았거나, Pre가 status를 다 적지 못했으면(tooBig)
+ * 아무것도 더하지 않는다. spaces가 있으면 믿는 최상위만. 읽기를 멈춘 뒤에도 시간이 남으면 바뀐 듯한 파일 수는 센다
+ */
+function repoChanges(repo, spaces, run) {
   const { root, gitDir, commonDir, files, logs: pre } = repo;
-  if (![root, gitDir, commonDir].every((p) => typeof p === 'string' && path.isAbsolute(p))) return [];
-  if (spaces && !trustsRoot(spaces, root)) return []; // 고친 스냅숏이 남의 레포를 가리켜도 git을 부르지 않는다
+  if (![root, gitDir, commonDir].every((p) => typeof p === 'string' && path.isAbsolute(p))) return;
+  if (spaces && !trustsRoot(spaces, root)) return; // 고친 스냅숏이 남의 레포를 가리켜도 git을 부르지 않는다
+  if (repo.tooBig) return; // 이름이 나온 파일은 loose에 있다
   const head = HEAD_RE.test(repo.head) ? repo.head : null; // 아니면 HEAD 없음으로 본다
   const scope = scopeIn(root, repo.scope);
-  if (scope === undefined) return []; // 고친 범위
+  if (scope === undefined) return; // 고친 범위
   const scopeN = scope && scope.map(nfc); // git이 주는 rel과 NFC로 맞춰 비교
   const inScope = (rel) => scopeN === null || scopeN.some((s) => nfc(rel) === s || nfc(rel).startsWith(`${s}/`));
   const now = logSizes(repo);
-  if (now.stash !== pre.stash || now.head < pre.head) return []; // stash·stash pop, 또는 무엇이 붙었는지 모름
+  if (now.stash !== pre.stash || now.head < pre.head) return; // stash·stash pop, 또는 무엇이 붙었는지 모름
   const cands = new Set(Object.keys(files));
   if (now.head > pre.head) {
     const added = readRange(path.join(gitDir, 'logs', 'HEAD'), Math.max(pre.head, 0), now.head);
     const kind = added === null ? 'other' : classifyReflog(added);
-    if (kind === 'other') return [];
+    if (kind === 'other') return;
     if (kind === 'commit' && head) { // 커밋된 파일은 status에 안 나온다
-      const names = tryGit(root, ['diff', '--name-only', '--no-renames', '-z', head, 'HEAD', ...pathspecs(scope)]);
+      const names = tryGit(root, ['diff', '--name-only', '--no-renames', '-z', head, 'HEAD', ...pathspecs(scope)], run.clock);
       for (const rel of (names || '').split('\0')) cands.add(rel);
     }
   }
-  const out = tryGit(root, [...STATUS, ...pathspecs(scope)]);
-  if (out === null) return [];
+  const out = tryGit(root, [...STATUS, ...pathspecs(scope)], run.clock);
+  if (out === null) return; // 시간 초과·오류: 이 레포만 건너뛴다
   for (const rel of statusPaths(out)) cands.add(rel);
   const looks = [];
   for (const rel of [...cands].sort()) {
+    if (run.clock.over()) break; // 시간이 다 되면 센 데까지
     if (!safeRel(root, rel) || !inScope(rel)) continue;
     const abs = path.join(root, rel);
     const p = Object.hasOwn(files, rel) ? files[rel] : null;
-    if (touched(abs, p)) looks.push({ rel, abs, p });
+    const st = touched(abs, p);
+    if (st) looks.push({ rel, abs, p, size: st.size });
   }
-  const blobs = blobsAt(root, head, looks.filter((l) => !l.p).map((l) => l.rel)); // 그때 깨끗했던 파일만
-  const changes = [];
-  for (const { rel, abs, p } of looks) {
-    const c = pair(abs, p ? snapText(p) : blobs.get(rel) ?? null);
-    if (c) changes.push(c);
+  run.total += looks.length;
+  // 앞에서부터 남은 자리만큼씩 읽는다. 그때 깨끗했던 파일의 전은 그 묶음만 cat-file 한 번으로(보통 한 묶음)
+  for (let i = 0; i < looks.length && run.reading;) {
+    const chunk = looks.slice(i, i + Math.max(1, run.max - run.out.length));
+    const blobs = blobsAt(root, head, chunk.filter((l) => !l.p).map((l) => l.rel), run.clock);
+    const n = take(run, chunk.map((l) => ({ abs: l.abs, size: l.size, before: l.p ? snapText(l.p) : blobs.get(l.rel) ?? null })));
+    i += n;
+    if (n < chunk.length) break;
   }
-  return changes;
 }
 
 /**
- * 명령 직후: 바뀐 파일마다 { file, before, after }. 레포 순서대로(레포 안은 상대 경로 순), 그다음 loose.
+ * 명령 직후: { changes, total }. changes는 바뀐 파일마다 { file, before, after }, 레포 순서대로(레포 안은 상대 경로 순),
+ * 그다음 loose. 많아야 max개이고, 읽는 후 내용 합계(MAX_READ_BYTES)나 시간(budgetMs)을 넘으면 그때까지 읽은 것만.
+ * total은 찾은 바뀐 파일 수(크기·시각이 바뀌었지만 상한 때문에 읽지 못한 것 포함, changes.length 이상).
  * trusted를 주면 takeBefore와 같은 규칙으로 믿는 레포에서만 git을 부른다(목록이 아니면 아무 레포도). 안 주면 검사 없이
  */
-function changesAfter(snap, { trusted } = {}) {
-  const out = [];
-  if (!snap || snap.v !== 1) return out;
+function findChanges(snap, { trusted, max = MAX_EVENTS, budgetMs = BUDGET_MS, now = Date.now } = {}) {
+  const run = { out: [], total: 0, max, readLeft: MAX_READ_BYTES, reading: max > 0, clock: clockOf(budgetMs, now) };
+  if (!snap || snap.v !== 1) return { changes: [], total: 0 };
   const spaces = trusted === undefined ? null : spacesOf(trusted);
   for (const repo of Array.isArray(snap.repos) ? snap.repos : []) {
-    try { out.push(...repoChanges(repo, spaces)); } catch { /* 이 레포만 건너뛴다 */ }
+    if (run.clock.over()) break;
+    try { repoChanges(repo, spaces, run); } catch { /* 이 레포만 건너뛴다 */ }
   }
+  const looks = [];
   for (const [abs, pre] of Object.entries(snap.loose || {})) {
+    if (run.clock.over()) break;
     if (!pre || typeof pre !== 'object' || !path.isAbsolute(abs)) continue; // 절대 경로만
     try {
-      const c = touched(abs, pre) ? pair(abs, snapText(pre)) : null;
-      if (c) out.push(c);
+      const st = touched(abs, pre);
+      if (st) looks.push({ abs, size: st.size, before: snapText(pre) });
     } catch { /* 이 파일만 건너뛴다 */ }
   }
-  return out;
+  run.total += looks.length;
+  take(run, looks);
+  return { changes: run.out, total: Math.max(run.total, run.out.length) };
 }
 
-module.exports = { pathsInCommand, bareWordsInCommand, classifyReflog, takeBefore, changesAfter, MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
-  _within: within }; // _within은 테스트용(win32 경로를 다른 OS에서도 본다)
+/** findChanges의 changes만 */
+const changesAfter = (snap, opts) => findChanges(snap, opts).changes;
+
+module.exports = {
+  pathsInCommand, bareWordsInCommand, classifyReflog, takeBefore, findChanges, changesAfter,
+  MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_STATUS_ENTRIES, MAX_EVENTS, MAX_READ_BYTES, BUDGET_MS,
+  _within: within, // 테스트용(win32 경로를 다른 OS에서도 본다)
+};

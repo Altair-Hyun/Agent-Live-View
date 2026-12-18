@@ -150,8 +150,11 @@ function createPipeline(deps) {
     if (ops.length) recordHistory(ev, change, root, fresh, preview);
     lastShown.set(raw.file, change.after); // 다음 이벤트의 changesFromEvent는 이벤트에 적힌 경로로 찾는다
 
-    // 한 Bash가 바꾼 파일이 많으면(6개 이상) 타이핑 없이 결과만 보여 준다
-    const batch = ev.bash && ev.bash.count > BASH_TYPING_MAX ? { id: ev.bash.id, index: ev.bash.index, count: ev.bash.count } : null;
+    // 한 Bash가 바꾼 파일이 많으면(6개 이상) 타이핑 없이 결과만 보여 준다. total: 훅이 찾은 수(상한에 걸려 count보다 클 수 있다)
+    const batch = ev.bash && ev.bash.count > BASH_TYPING_MAX ? {
+      id: ev.bash.id, index: ev.bash.index, count: ev.bash.count,
+      total: Number.isFinite(ev.bash.total) && ev.bash.total > ev.bash.count ? ev.bash.total : ev.bash.count,
+    } : null;
     const budget = Math.min(3500, Math.max(400, 6000 / Math.max(1, ops.length)));
     const play = {
       id: `${ev.ts || now()}-${++seq}`, root, workspaceId, file: change.file, rel, agent, label, color,

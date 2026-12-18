@@ -624,3 +624,150 @@ test('takeBefore: 믿는 레포 안 cwd에서는 맨 이름을 따로 loose로 �
   const snap = takeBefore({ command: 'sed -i s/a/z/ a.txt', cwd: r, trusted: [r] });
   assert.deepEqual(snap.loose, {});
 });
+
+// ── 최종 고침: 한 명령의 일 상한(C1), git 시간 제한(I1), git 환경(M9) ──
+const B = require('../lib/bash-edits');
+
+test('C1: 한 명령이 새 파일 1,000개를 만들면 앞의 200개만 내고 total은 1,000', () => {
+  const r = repo();
+  const snap = takeBefore({ command: 'python gen.py', cwd: r, trusted: [r] });
+  fs.mkdirSync(path.join(r, 'out'));
+  const names = Array.from({ length: 1000 }, (_, i) => `out/n${String(i).padStart(4, '0')}.txt`);
+  for (const n of names) put(r, n, `${n}\n`);
+  const t0 = Date.now();
+  const { changes, total } = B.findChanges(JSON.parse(JSON.stringify(snap)), { trusted: [r] });
+  assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
+  assert.equal(B.MAX_EVENTS, 200);
+  assert.equal(total, 1000);
+  assert.deepEqual(changes, names.slice(0, 200).map((n) => ch(path.join(r, n), '', `${n}\n`)));
+  assert.deepEqual(changesAfter(JSON.parse(JSON.stringify(snap))), changes); // changesAfter는 같은 목록만
+});
+
+test('C1: 읽는 후 내용은 합계 8 MiB까지 — 넘을 파일에서 읽기를 멈추고 나머지는 total에만 센다', () => {
+  const r = repo();
+  const snap = takeBefore({ command: 'gen', cwd: r, trusted: [r] });
+  const big = 'x'.repeat(3 * 1024 * 1024); // 파일당 상한(4 MiB) 아래
+  for (const n of ['b1.txt', 'b2.txt', 'b3.txt', 'b4.txt']) put(r, n, big);
+  const { changes, total } = B.findChanges(JSON.parse(JSON.stringify(snap)), { trusted: [r] });
+  assert.equal(B.MAX_READ_BYTES, 8 * 1024 * 1024);
+  assert.deepEqual(changes.map((c) => path.basename(c.file)), ['b1.txt', 'b2.txt']);
+  assert.equal(total, 4);
+});
+
+test('C1: Post 시간 상한(3초)을 넘으면 더 읽지 않고 그때까지 읽은 것을 낸다', (t) => {
+  const r = repo();
+  const snap = takeBefore({ command: 'gen', cwd: r, trusted: [r] });
+  const names = Array.from({ length: 20 }, (_, i) => `f${String(i).padStart(2, '0')}.txt`);
+  for (const n of names) put(r, n, `${n}\n`);
+  let late = false; // f02.txt를 읽은 순간 3초가 지난 셈
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', function (...a) { if (String(a[0]).endsWith('f02.txt')) late = true; return read.apply(this, a); });
+  const { changes, total } = B.findChanges(JSON.parse(JSON.stringify(snap)), { trusted: [r], now: () => (late ? 1e12 : 0) });
+  assert.equal(B.BUDGET_MS, 3000);
+  assert.deepEqual(changes.map((c) => path.basename(c.file)), ['f00.txt', 'f01.txt', 'f02.txt']);
+  assert.equal(total, 20);
+});
+
+test('C1: 명령 전 status가 2,000개를 넘는 레포는 tooBig — 스냅숏은 작고, 이름이 나온 파일만 loose로 보며 나머지는 내지 않는다', () => {
+  const r = repo();
+  fs.mkdirSync(path.join(r, 'junk'));
+  for (let i = 0; i < 3000; i++) put(r, `junk/u${i}.txt`, 'u\n');
+  const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: r, trusted: [r] });
+  assert.equal(B.MAX_STATUS_ENTRIES, 2000);
+  assert.deepEqual(snap.repos.map((x) => [x.root, x.tooBig, Object.keys(x.files).length]), [[r, true, 0]]);
+  assert.deepEqual(Object.keys(snap.loose), [path.join(r, 'a.txt')]);
+  assert.ok(JSON.stringify(snap).length < 16 * 1024, `${JSON.stringify(snap).length} bytes`);
+  put(r, 'a.txt', 'bb\n'); put(r, 'junk/u0.txt', 'changed\n'); put(r, 'new.txt', 'n\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'bb\n')]);
+  assert.deepEqual(post(takeBefore({ command: 'ls', cwd: r, trusted: [r] })), []); // 다음 명령도 3,000개를 새 파일로 내지 않는다
+});
+
+test('I1: git은 모두 시간 제한(3초, cat-file 5초)과 SIGKILL로 부른다', (t) => {
+  const r = repo();
+  const spy = t.mock.method(cp, 'execFileSync');
+  const snap = takeBefore({ command: 'x', cwd: r, trusted: [r], budgetMs: 60_000 }); // 남은 시간이 상한보다 길 때
+  put(r, 'a.txt', 'b\n'); git(r, 'commit', '-qam', 'x'); put(r, 'n.txt', 'n\n');
+  B.findChanges(JSON.parse(JSON.stringify(snap)), { budgetMs: 60_000 });
+  const calls = spy.mock.calls.filter((c) => c.arguments[0] === 'git');
+  assert.deepEqual(calls.map((c) => sub(c.arguments[1])), ['rev-parse', 'status', 'diff', 'status', 'cat-file']);
+  for (const c of calls) {
+    assert.equal(c.arguments[2].killSignal, 'SIGKILL');
+    assert.equal(c.arguments[2].timeout, sub(c.arguments[1]) === 'cat-file' ? 5000 : 3000, sub(c.arguments[1]));
+  }
+  spy.mock.resetCalls(); // 기본값(Pre·Post 각 3초)이면 남은 시간이 상한이 된다
+  const s2 = takeBefore({ command: 'x', cwd: r, trusted: [r] });
+  put(r, 'n.txt', 'nn\n');
+  changesAfter(JSON.parse(JSON.stringify(s2)));
+  for (const c of spy.mock.calls.filter((x) => x.arguments[0] === 'git')) assert.ok(c.arguments[2].timeout > 0 && c.arguments[2].timeout <= 3000);
+});
+
+/** git 하위 명령 name을 시간 초과(SIGKILL)처럼 던지게 한다. 반쯤 나온 stdout도 흉내 낸다 */
+function stallGit(t, name) {
+  const real = cp.execFileSync;
+  t.mock.method(cp, 'execFileSync', function (file, args, opts) {
+    if (file === 'git' && args[3] === name) {
+      throw Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT', signal: 'SIGKILL', status: null, stdout: `${args[2]}\n` });
+    }
+    return real.call(this, file, args, opts);
+  });
+}
+const byFile = (a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+
+test('I1: Pre의 status·rev-parse가 시간 초과면 그 레포는 안 찍고, 이름이 나온 파일은 loose로 본다', (t) => {
+  for (const name of ['status', 'rev-parse']) {
+    const r = repo();
+    stallGit(t, name);
+    const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt; cat > ./n.txt`, cwd: r, trusted: [r] });
+    t.mock.restoreAll();
+    assert.deepEqual(snap.repos, [], name);
+    assert.deepEqual(Object.keys(snap.loose).sort(), [path.join(r, 'a.txt'), path.join(r, 'n.txt')], name);
+    put(r, 'a.txt', 'bb\n'); put(r, 'n.txt', 'n\n');
+    assert.deepEqual(post(snap).sort(byFile), [ch(path.join(r, 'a.txt'), 'a\n', 'bb\n'), ch(path.join(r, 'n.txt'), '', 'n\n')], name);
+  }
+});
+
+test('I1: Post의 status가 시간 초과면 그 레포만 건너뛰고 loose는 본다', (t) => {
+  const r = repo(); const d = tmp();
+  const snap = JSON.parse(JSON.stringify(takeBefore({ command: `printf x > "${path.join(d, 'n.txt')}"`, cwd: r, trusted: [r] })));
+  put(r, 'a.txt', 'bb\n'); put(d, 'n.txt', 'x');
+  stallGit(t, 'status');
+  assert.deepEqual(changesAfter(snap), [ch(path.join(d, 'n.txt'), '', 'x')]);
+});
+
+test('I1: 정말 멈춘 git(PATH의 가짜 git)도 시간 상한 안에 끊고, 이름이 나온 파일은 loose로', { skip: process.platform === 'win32' && '가짜 git을 셸 스크립트로 만든다' }, () => {
+  const r = repo();
+  const bin = tmp();
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+  const old = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${old}`;
+  try {
+    const t0 = Date.now();
+    const snap = takeBefore({ command: `sed -i '' s/a/b/ ./a.txt`, cwd: r, trusted: [r], budgetMs: 500 });
+    assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+    assert.deepEqual(snap.repos, []);
+    assert.deepEqual(Object.keys(snap.loose), [path.join(r, 'a.txt')]);
+  } finally { process.env.PATH = old; }
+});
+
+test('M9: 사용자 환경의 GIT_DIR·GIT_WORK_TREE·GIT_INDEX_FILE·GIT_COMMON_DIR·GIT_OBJECT_DIRECTORY 등은 git에 넘기지 않는다', (t) => {
+  const r = repo(); const other = repo();
+  const og = path.join(other, '.git');
+  const vars = {
+    GIT_DIR: og, GIT_WORK_TREE: other, GIT_INDEX_FILE: path.join(og, 'index'), GIT_COMMON_DIR: og,
+    GIT_OBJECT_DIRECTORY: path.join(og, 'objects'), GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(og, 'objects'),
+  };
+  const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  const spy = t.mock.method(cp, 'execFileSync');
+  try {
+    const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: r, trusted: [r] });
+    assert.deepEqual(snap.repos.map((x) => x.root), [r]);
+    put(r, 'a.txt', 'bb\n');
+    assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'bb\n')]);
+    const calls = spy.mock.calls.filter((c) => c.arguments[0] === 'git');
+    assert.ok(calls.length >= 2);
+    for (const c of calls) for (const k of Object.keys(c.arguments[2].env)) assert.ok(!(k.toUpperCase() in vars), k);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});

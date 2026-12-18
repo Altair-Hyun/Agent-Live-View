@@ -61,7 +61,7 @@ function sweep(dir, now) {
 async function handle(input, { env = process.env, home, now = Date.now, findServer, serverMs = DEV_SERVER_MS } = {}) {
   if (!mods || !input) return [];
   const { orcaHome, isOrcaAgent, inboxDir, bashDir, orcaIds, extensionRunning, writeJsonAtomic, projectRoot,
-    findDevServer, UI_FILE_RE, takeBefore, changesAfter, eventName } = mods;
+    findDevServer, UI_FILE_RE, takeBefore, findChanges, eventName } = mods;
   if (env.AGENT_LIVE_VIEW_DISABLE || !isOrcaAgent(env) || input.tool_name !== 'Bash') return [];
   const dir = home || orcaHome(env);
   if (!extensionRunning(dir)) return [];
@@ -81,7 +81,8 @@ async function handle(input, { env = process.env, home, now = Date.now, findServ
   let snap;
   try { snap = JSON.parse(fs.readFileSync(snapFile, 'utf8')); } catch { return []; } // Pre 없이 온 Post
   try { fs.rmSync(snapFile, { force: true }); } catch { /* 무시 */ }
-  const changes = changesAfter(snap, { trusted: trustedPaths(dir) });
+  // 많아야 200개, 3초·읽는 내용 8 MiB까지(bash-edits). total은 찾은 수, count는 낸 수
+  const { changes, total } = findChanges(snap, { trusted: trustedPaths(dir) });
   if (!changes.length) return [];
 
   // 화면 파일이 하나라도 있으면 미리보기 주소를 한 번 찾아 모든 이벤트에 같이 쓴다
@@ -98,7 +99,7 @@ async function handle(input, { env = process.env, home, now = Date.now, findServ
       session: { id: input.session_id || null, transcript: input.transcript_path || null },
       tool: 'Write', cwd: input.cwd, file: c.file, edits: null, original: c.before, patch: null,
       snapshots: { [c.file]: c.after }, preview_url: previewUrl, ts,
-      bash: { id, command: command.slice(0, 1000), count: changes.length, index: i },
+      bash: { id, command: command.slice(0, 1000), count: changes.length, total, index: i },
       orca: orcaIds(env),
     };
     const f = path.join(inboxDir(dir), eventName(ts));

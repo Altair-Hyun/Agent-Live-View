@@ -74,8 +74,11 @@ test('takesFocus: 묶음은 첫 파일만, 묶음이 아니면 늘', () => {
   assert.equal(takesFocus({ batch: { id: 'b', index: 3, count: 9 } }), false);
 });
 
-test('batchNote: 묶음의 첫 파일에만 문구', () => {
+test('batchNote: 묶음의 첫 파일에만 문구, 상한에 걸렸으면(total > count) "N개 중 M개만"', () => {
   assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 0, count: 12 } }), 'Claude Code · Bash 한 번에 파일 12개 → 결과만 보여 줌');
+  assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 0, count: 12, total: 12 } }), 'Claude Code · Bash 한 번에 파일 12개 → 결과만 보여 줌');
+  assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 0, count: 200, total: 1000 } }), 'Claude Code · Bash 한 번에 파일 1000개 중 200개만 보여 줌');
+  assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 1, count: 200, total: 1000 } }), null);
   assert.equal(batchNote({ label: 'Claude Code', batch: { id: 'b', index: 1, count: 12 } }), null);
   assert.equal(batchNote({ label: 'Claude Code' }), null);
 });
