@@ -479,13 +479,18 @@ test('워크스페이스 폴더 이름이 NFD(macOS Finder 한글)여도 범위 
   assert.deepEqual(post(snap).map(nfc), [ch(path.join(w, 'y.txt'), 'y\n', 'yyy\n')].map(nfc));
 });
 
+/** 디스크의 폴더 이름표(dev:ino, bigint라 NTFS 64비트 번호도 반올림 없이). 없으면 null */
+function fileId(p) {
+  try { const s = fs.statSync(p, { bigint: true }); return `${s.dev}:${s.ino}`; } catch { return null; }
+}
+
 test('NFC로 받은 워크스페이스와 이름만 NFD로 다른 딴 폴더(딴 레포)는 믿지 않는다', (t) => {
   const base = tmp();
   const good = path.join(base, '프로젝트'.normalize('NFC'));
   const evil = path.join(base, '프로젝트'.normalize('NFD'));
   fs.mkdirSync(good);
   try { fs.mkdirSync(evil); } catch { /* APFS 등: 같은 이름이라 이미 있다 */ }
-  if (fs.statSync(good).ino === fs.statSync(evil).ino) {
+  if (fileId(good) === fileId(evil)) {
     t.skip('이 파일 시스템은 NFC·NFD 이름을 같은 폴더로 본다(macOS APFS)');
     return;
   }
@@ -521,4 +526,81 @@ test('사용자 환경의 GIT_*_PATHSPECS는 git에 넘기지 않는다(범위 p
     }
     git(r, 'checkout', '-q', '--', '.');
   }
+});
+
+// ── 고침 4회차: 믿음 판단은 조각마다 글자 그대로(드라이브 글자만 예외), changesAfter도 믿는 레포만 ──
+const { _within: within } = require('../lib/bash-edits');
+
+test('within(win32): 대소문자·KELVIN SIGN·ß/ẞ만 다른 이름은 디스크에서 같은 폴더가 아니면 밖이다', () => {
+  const X = 'C:\\alv-none'; // 없는 폴더: 디스크에서 같은 폴더인지 확인할 수 없다
+  for (const [root, p] of [
+    [`${X}\\K`, `${X}\\\u212A\\x`], // toLowerCase()로는 둘 다 k
+    [`${X}\\ß`, `${X}\\ẞ\\x`],
+    [`${X}\\Proj`, `${X}\\proj\\x`], [`${X}\\Proj`, `${X}\\proj`],
+    ['c:\\alv-none\\W', `${X}\\w`], // 드라이브 글자 밖은 접지 않는다
+    ['\\\\srv\\share\\w', '\\\\SRV\\share\\w\\x'], // UNC 서버 이름도 글자 그대로
+    [`${X}\\w`, `${X}\\wx`], [`${X}\\w\\x`, `${X}\\w`], ['D:\\alv-none', X],
+  ]) assert.equal(within(root, p, 'win32'), false, `${root} ⊇ ${p}`);
+  for (const [root, p] of [
+    [`${X}\\Proj`, `${X}\\Proj`], [`${X}\\Proj`, `${X}\\Proj\\x\\y`],
+    [`${X}\\w`, 'c:\\alv-none\\w\\x'], ['c:\\alv-none\\w', `${X}\\w`], // C:와 c:는 같다
+    ['C:/alv-none/w', `${X}\\w\\x`], [`${X}\\w`, 'c:/alv-none/w/x'], // \와 / 모두 구분자
+    ['\\\\srv\\share\\w', '//srv/share/w/x'],
+  ]) assert.equal(within(root, p, 'win32'), true, `${root} ⊇ ${p}`);
+  assert.equal(within('/alv-none/Proj', '/alv-none/proj/x', 'darwin'), false);
+  assert.equal(within('/alv-none/Proj', '/alv-none/Proj/x', 'darwin'), true);
+});
+
+test('within: 실제 디스크에서 대소문자만 다른 이름은 같은 폴더일 때만 안이다(macOS APFS·NTFS는 같은 폴더)', () => {
+  const base = tmp();
+  const real = path.join(base, 'Proj');
+  const variant = path.join(base, 'proj');
+  fs.mkdirSync(real);
+  const same = fileId(real) === fileId(variant);
+  assert.equal(within(real, path.join(variant, 'x')), same);
+  assert.equal(within(variant, real), same);
+  assert.equal(within(path.join(base, 'Other'), path.join(real, 'x')), false);
+});
+
+test('대소문자만 다른 꼴로 받은 워크스페이스도 디스크에서 같은 폴더면 믿고 레포 전체를 본다', (t) => {
+  const r = repo();
+  const w = path.join(path.dirname(r), path.basename(r).toUpperCase());
+  if (fileId(w) !== fileId(r)) { t.skip('대소문자를 가리는 파일 시스템'); return; }
+  const snap = takeBefore({ command: `sed -i '' s/a/b/ a.txt`, cwd: r, trusted: [w] });
+  assert.deepEqual(snap.repos.map((x) => [x.root, x.scope]), [[r, null]]);
+  put(r, 'a.txt', 'b\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'a.txt'), 'a\n', 'b\n')]);
+});
+
+test('changesAfter에 trusted를 주면 믿지 않는 최상위의 레포에서는 git을 부르지 않는다', (t) => {
+  const a = repo(); const b = repo(); const d = tmp();
+  const snap = JSON.parse(JSON.stringify(
+    takeBefore({ command: `ls "${b}"; printf x > "${path.join(d, 'n.txt')}"`, cwd: a, trusted: [a, b] })));
+  assert.deepEqual(snap.repos.map((x) => x.root), [a, b]);
+  put(a, 'a.txt', 'aa\n'); put(b, 'a.txt', 'bb\n'); put(d, 'n.txt', 'x');
+  const [ca, cb, cn] = [ch(path.join(a, 'a.txt'), 'a\n', 'aa\n'), ch(path.join(b, 'a.txt'), 'a\n', 'bb\n'), ch(path.join(d, 'n.txt'), '', 'x')];
+  const spy = t.mock.method(cp, 'execFileSync');
+  for (const [trusted, want, roots] of [
+    [[a], [ca, cn], [a]], [[b, tmp()], [cb, cn], [b]], [[], [cn], []], [['rel', 5, d], [cn], []],
+    [null, [cn], []], // 목록이 아닌 값이면 아무 레포도 믿지 않는다
+    [[a, b], [ca, cb, cn], [a, b]], [undefined, [ca, cb, cn], [a, b]], // 주지 않으면 지금처럼
+  ]) {
+    spy.mock.resetCalls();
+    assert.deepEqual(changesAfter(snap, { trusted }), want, String(trusted));
+    assert.deepEqual([...new Set(gitCalls(spy).map((x) => x[2]))], roots, String(trusted));
+  }
+  const evil = JSON.parse(JSON.stringify(snap)); // 고친 스냅숏: a의 기록을 믿지 않는 b로
+  evil.repos = [{ ...snap.repos[1], files: snap.repos[0].files, logs: snap.repos[0].logs }];
+  spy.mock.resetCalls();
+  assert.deepEqual(changesAfter(evil, { trusted: [a] }), [cn]);
+  assert.deepEqual(gitCalls(spy), []);
+});
+
+test('changesAfter의 trusted: 워크스페이스가 레포 하위 폴더여도 그 레포는 본다', () => {
+  const r = repoWithPkg();
+  const w = path.join(r, 'pkg');
+  const snap = JSON.parse(JSON.stringify(takeBefore({ command: 'fmt', cwd: w, trusted: [w] })));
+  put(r, 'pkg/p.txt', 'p22\n');
+  assert.deepEqual(changesAfter(snap, { trusted: [w] }), [ch(path.join(w, 'p.txt'), 'p\n', 'p22\n')]);
+  assert.deepEqual(changesAfter(snap, { trusted: [`${r}-other`] }), []); // 이름이 r로 시작할 뿐인 옆 폴더
 });

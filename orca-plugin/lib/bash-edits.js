@@ -147,27 +147,42 @@ const isDir = (p) => Boolean(statOf(p)?.isDirectory());
 function realDir(dir) {
   try { return fs.realpathSync.native(dir); } catch { return dir; }
 }
-// 경로 비교: 믿음 판단(within)은 글자 그대로, git 출력과 맞출 때만(insideNfc·범위) NFC로 맞춘다. macOS는 Finder가 만든
-// 한글 이름을 NFD로 두지만 git은 NFC로 준다. 읽고 내는 경로는 그대로 둔다
+// 경로 비교: 믿음 판단(within)은 조각마다 글자 그대로(다르면 디스크에서 같은 폴더인지 본다), git 출력과 맞출 때만
+// (insideNfc·범위) NFC로 맞춘다. macOS는 Finder가 만든 한글 이름을 NFD로 두지만 git은 NFC로 준다. 읽고 내는 경로는 그대로 둔다
 const nfc = (s) => s.normalize('NFC');
 const relIn = (rel) => rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 const inside = (root, p) => relIn(path.relative(root, p));
 const insideNfc = (root, p) => relIn(path.relative(nfc(root), nfc(p)));
-const segs = (p) => { const r = path.resolve(p); return r.slice(path.parse(r).root.length).split(path.sep).filter(Boolean); };
+/** [뿌리, …조각]. win32는 \·/ 모두 구분자이고 드라이브 글자(C:·c:)만 대문자로 맞춘다. 그 밖은 글자 그대로 */
+function pieces(p, P = path) {
+  const r = P.resolve(p);
+  const root = P.parse(r).root;
+  const win = P === path.win32;
+  const rest = r.slice(root.length).split(win ? /[\\/]/ : '/').filter(Boolean);
+  return [win ? root.replace(/^[a-z]:/, (d) => d.toUpperCase()) : root, ...rest];
+}
 function sameDir(a, b) { // 디스크에서 같은 폴더인가(dev·ino). 못 보면 아니다
   try { const [x, y] = [a, b].map((p) => fs.statSync(p, { bigint: true })); return x.ino !== 0n && x.dev === y.dev && x.ino === y.ino; }
   catch { return false; }
 }
-/** 믿음 판단용 root ⊇ p: 글자 그대로. NFC로만 맞으면 p의 앞부분이 디스크에서 root와 같은 폴더일 때만(NFD를 가리는 FS에선 딴 폴더) */
-function within(root, p) {
-  if (inside(root, p)) return true;
-  if (!insideNfc(root, p)) return false;
-  return sameDir(path.join(path.parse(path.resolve(p)).root, ...segs(p).slice(0, segs(root).length)), root);
+/**
+ * 믿음 판단용 root ⊇ p. 뿌리와 root의 조각이 p의 앞 조각과 하나하나 글자 그대로 같으면 안이다(path.relative는 win32에서
+ * toLowerCase로 접어 K와 KELVIN SIGN, Proj와 proj를 같게 본다. 그런 이름을 딴 폴더로 두는 FS도 있어 쓰지 않는다).
+ * 대소문자·NFC/NFD 등 글자가 하나라도 다르면 p의 앞부분(root와 같은 조각 수)이 디스크에서 root와 같은 폴더일 때만
+ */
+function within(root, p, platform = process.platform) {
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  const [a, b] = [pieces(root, P), pieces(p, P)];
+  if (b.length < a.length) return false;
+  return a.every((s, i) => s === b[i]) || sameDir(P.join(...b.slice(0, a.length)), root);
 }
+const trustsRoot = (spaces, root) => spaces.some((w) => within(root, w)); // 최상위 R을 믿는가: 어떤 W가 R과 같거나 R 안
+const spacesOf = (trusted) => (Array.isArray(trusted) ? trusted : []).filter((w) => typeof w === 'string' && path.isAbsolute(w))
+  .map((w) => path.resolve(w));
 /** root 안의 p에서 root 쪽으로 올라가며 .git이 또 있으면(안에 따로 놓인 레포) true */
 function nestedGit(root, p) {
   let d = p;
-  for (let n = segs(p).length - segs(root).length; n > 0; n--, d = path.dirname(d)) {
+  for (let n = pieces(p).length - pieces(root).length; n > 0; n--, d = path.dirname(d)) {
     if (statOf(path.join(d, '.git'))) return true;
   }
   return false;
@@ -240,8 +255,7 @@ function fileSnap(abs, budget) {
 function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted = [] } = {}) {
   const snap = { v: 1, at, cwd, repos: [], loose: {} };
   try {
-    const spaces = (Array.isArray(trusted) ? trusted : []).filter((w) => typeof w === 'string' && path.isAbsolute(w))
-      .map((w) => path.resolve(w));
+    const spaces = spacesOf(trusted);
     const found = []; // 믿는 레포
     const known = []; // 찾은 최상위 { root, ok, scope }. 믿지 않는 레포도 적어 두어 그 안에서 git을 다시 부르지 않는다
     const notRepo = new Set();
@@ -258,8 +272,8 @@ function takeBefore({ command, cwd, at = Date.now(), homedir, platform, trusted 
       if (!repo) { notRepo.add(real); return false; }
       let k = known.find((x) => x.root === repo.root);
       if (!k) {
-        const rels = spaces.filter((w) => within(repo.root, w)) // 범위는 git 출력과 맞추려고 NFC로
-          .map((w) => path.relative(nfc(repo.root), nfc(w)).split(path.sep).join('/'));
+        const rels = spaces.filter((w) => within(repo.root, w)) // 범위: R 깊이 뒤의 조각들, git 출력과 맞추려고 NFC로
+          .map((w) => pieces(w).slice(pieces(repo.root).length).map(nfc).join('/'));
         k = { root: repo.root, ok: rels.length > 0, scope: rels.includes('') ? null : [...new Set(rels)].sort() };
         known.push(k);
         if (k.ok) found.push({ ...repo, scope: k.scope });
@@ -367,10 +381,11 @@ function pair(abs, before) {
   return { file: abs, before, after };
 }
 
-/** 레포 하나의 바뀐 파일(상대 경로 순). git 명령(커밋만 빼고)이 돌았으면 통째로 [] */
-function repoChanges(repo) {
+/** 레포 하나의 바뀐 파일(상대 경로 순). git 명령(커밋만 빼고)이 돌았으면 통째로 []. spaces가 있으면 믿는 최상위만 */
+function repoChanges(repo, spaces) {
   const { root, gitDir, commonDir, files, logs: pre } = repo;
   if (![root, gitDir, commonDir].every((p) => typeof p === 'string' && path.isAbsolute(p))) return [];
+  if (spaces && !trustsRoot(spaces, root)) return []; // 고친 스냅숏이 남의 레포를 가리켜도 git을 부르지 않는다
   const head = HEAD_RE.test(repo.head) ? repo.head : null; // 아니면 HEAD 없음으로 본다
   const scope = scopeIn(root, repo.scope);
   if (scope === undefined) return []; // 고친 범위
@@ -407,12 +422,16 @@ function repoChanges(repo) {
   return changes;
 }
 
-/** 명령 직후: 바뀐 파일마다 { file, before, after }. 레포 순서대로(레포 안은 상대 경로 순), 그다음 loose */
-function changesAfter(snap) {
+/**
+ * 명령 직후: 바뀐 파일마다 { file, before, after }. 레포 순서대로(레포 안은 상대 경로 순), 그다음 loose.
+ * trusted를 주면 takeBefore와 같은 규칙으로 믿는 레포에서만 git을 부른다(목록이 아니면 아무 레포도). 안 주면 검사 없이
+ */
+function changesAfter(snap, { trusted } = {}) {
   const out = [];
   if (!snap || snap.v !== 1) return out;
+  const spaces = trusted === undefined ? null : spacesOf(trusted);
   for (const repo of Array.isArray(snap.repos) ? snap.repos : []) {
-    try { out.push(...repoChanges(repo)); } catch { /* 이 레포만 건너뛴다 */ }
+    try { out.push(...repoChanges(repo, spaces)); } catch { /* 이 레포만 건너뛴다 */ }
   }
   for (const [abs, pre] of Object.entries(snap.loose || {})) {
     if (!pre || typeof pre !== 'object' || !path.isAbsolute(abs)) continue; // 절대 경로만
@@ -424,4 +443,5 @@ function changesAfter(snap) {
   return out;
 }
 
-module.exports = { pathsInCommand, classifyReflog, takeBefore, changesAfter, MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES };
+module.exports = { pathsInCommand, classifyReflog, takeBefore, changesAfter, MAX_REPOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
+  _within: within }; // _within은 테스트용(win32 경로를 다른 OS에서도 본다)
