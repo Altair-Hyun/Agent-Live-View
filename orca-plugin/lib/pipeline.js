@@ -16,6 +16,7 @@ const { inboxDir } = require('./home');
 
 const STALE_MS = 60_000;
 // 워커→패널 메시지는 256 KiB까지다. 보낼 메시지를 직렬화한 UTF-8 바이트로 잰다(재생 단계·이스케이프 포함)
+const BASH_TYPING_MAX = 5; // 한 Bash가 바꾼 파일이 이보다 많으면 타이핑 없이 결과만
 const POST_MAX_BYTES = 250 * 1024;
 const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
 const OTHER_COLOR = '#A855F7';
@@ -120,6 +121,8 @@ function createPipeline(deps) {
   }
 
   async function playChange(ev, raw) {
+    // 동시에 도는 Bash 명령이 같은 파일을 같은 내용으로 바꾼 중복은 번호·기록·재생 없이 건너뛴다
+    if (ev.bash && lastShown.get(raw.file) === raw.after) { log(`Bash 중복 건너뜀: ${P.basename(raw.file)}`); return; }
     const s = deps.settings();
     const change = { ...raw, file: realpath(raw.file) };
     const agent = ev.agent || 'Agent';
@@ -147,14 +150,16 @@ function createPipeline(deps) {
     if (ops.length) recordHistory(ev, change, root, fresh, preview);
     lastShown.set(raw.file, change.after); // 다음 이벤트의 changesFromEvent는 이벤트에 적힌 경로로 찾는다
 
+    // 한 Bash가 바꾼 파일이 많으면(6개 이상) 타이핑 없이 결과만 보여 준다
+    const batch = ev.bash && ev.bash.count > BASH_TYPING_MAX ? { id: ev.bash.id, index: ev.bash.index, count: ev.bash.count } : null;
     const budget = Math.min(3500, Math.max(400, 6000 / Math.max(1, ops.length)));
     const play = {
       id: `${ev.ts || now()}-${++seq}`, root, workspaceId, file: change.file, rel, agent, label, color,
-      newRequest: staleRoots.delete(root), typing: s.typingReplay !== false, highlightSeconds: Number(s.highlightSeconds) || 0,
+      newRequest: staleRoots.delete(root), typing: s.typingReplay !== false && !batch, highlightSeconds: Number(s.highlightSeconds) || 0,
       before: change.before, after: change.after,
       ops: ops.map((op) => ({ at: op.at, del: op.del, ins: op.ins, steps: typingPlan(op.ins, { cps: s.typingSpeed, maxMs: budget }) })),
       marks: s.numberBadges ? all.filter((m) => m.file === change.file).map((m) => ({ n: m.n, line: m.line, color: m.color })) : [],
-      large: false,
+      large: false, batch,
     };
     // 한도를 넘으면 재생 없이 결과만, 결과만으로도 넘으면 내용 없이(패널은 "커서 보여 주지 않음")
     if (sizeOf(play) > POST_MAX_BYTES) Object.assign(play, { large: true, before: null, ops: null });

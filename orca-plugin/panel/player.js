@@ -64,5 +64,12 @@
   /** 밀린 재생이 있으면 그만큼 빨리 따라잡는다 */
   const speedFor = (backlog) => 1 + Math.max(0, backlog);
 
-  return { timeline, changedLines, shouldAnimate, speedFor, lineOf };
+  /** 묶음(Bash 한 번에 여러 파일)은 첫 파일만 화면을 가져온다. 묶음이 아니면 늘 */
+  const takesFocus = (play) => !(play.batch && play.batch.index > 0);
+
+  /** 묶음의 첫 파일에만 상태 줄 안내 */
+  const batchNote = (play) => (play.batch && play.batch.index === 0
+    ? `${play.label} · Bash 한 번에 파일 ${play.batch.count}개 → 결과만 보여 줌` : null);
+
+  return { timeline, changedLines, shouldAnimate, speedFor, lineOf, takesFocus, batchNote };
 });
