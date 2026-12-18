@@ -749,6 +749,17 @@ test('I1: 정말 멈춘 git(PATH의 가짜 git)도 시간 상한 안에 끊고, 
   } finally { process.env.PATH = old; }
 });
 
+test('M11: 전이 Git LFS 포인터 글이면 전을 모름(null)으로 본다', () => {
+  const r = repo();
+  const pointer = 'version https://git-lfs.github.com/spec/v1\noid sha256:0123abcd\nsize 4096\n';
+  put(r, 'data.csv', pointer); put(r, 'note.txt', pointer); git(r, 'add', '-A'); git(r, 'commit', '-qm', 'lfs');
+  const snap = takeBefore({ command: 'git lfs pull', cwd: r, trusted: [r] });
+  put(r, 'data.csv', 'a,b\n1,2\n');
+  assert.deepEqual(post(snap), [ch(path.join(r, 'data.csv'), null, 'a,b\n1,2\n')]);
+  put(r, 'note.txt', pointer); // 포인터 그대로(시각만 바뀜)면 바뀐 것이 아니다
+  assert.deepEqual(post(takeBefore({ command: 'touch note.txt', cwd: r, trusted: [r] })), []);
+});
+
 test('M9: 사용자 환경의 GIT_DIR·GIT_WORK_TREE·GIT_INDEX_FILE·GIT_COMMON_DIR·GIT_OBJECT_DIRECTORY 등은 git에 넘기지 않는다', (t) => {
   const r = repo(); const other = repo();
   const og = path.join(other, '.git');

@@ -499,6 +499,19 @@ test('Edit 같은 Bash 아닌 재생은 batch가 null', async () => {
   assert.equal(plays(rec)[0].batch, null);
 });
 
+test('Bash 이벤트의 전을 모르면(original: null) 결과만: 재생 단계·번호 없이, 요청 기록에도 남기지 않는다', async () => {
+  const { home, root, rec, p } = setup();
+  const file = path.join(root, 'package-lock.json');
+  const after = '{\n  "lockfileVersion": 3\n}\n';
+  await dropBash(home, { file, before: null, after, count: 1, index: 0, ts: Date.now() });
+  await p.scan();
+  const [play] = plays(rec);
+  assert.equal(plays(rec).length, 1);
+  assert.deepEqual([play.before, play.after, play.ops, play.marks], [after, after, [], []]);
+  assert.equal(loadMarks(root, home).length, 0);
+  assert.deepEqual(H.list(root, home), []); // 전이 빈 글인 "새 파일"로 기록되면 되돌리기가 파일을 비운다
+});
+
 test('Bash 이벤트의 후 내용이 마지막으로 보여 준 내용과 같으면 건너뛴다(동시 실행 중복)', async () => {
   const { home, root, rec, p } = setup();
   const file = path.join(root, 'a.txt');

@@ -15,8 +15,8 @@ const history = require('../shared/lib/history');
 const { inboxDir } = require('./home');
 
 const STALE_MS = 60_000;
-// 워커→패널 메시지는 256 KiB까지다. 보낼 메시지를 직렬화한 UTF-8 바이트로 잰다(재생 단계·이스케이프 포함)
 const BASH_TYPING_MAX = 5; // 한 Bash가 바꾼 파일이 이보다 많으면 타이핑 없이 결과만
+// 워커→패널 메시지는 256 KiB까지다. 보낼 메시지를 직렬화한 UTF-8 바이트로 잰다(재생 단계·이스케이프 포함)
 const POST_MAX_BYTES = 250 * 1024;
 const AGENT_COLORS = { 'Claude Code': '#D97757', Codex: '#3B82F6' };
 const OTHER_COLOR = '#A855F7';
@@ -28,6 +28,15 @@ const norm = (s) => (typeof s === 'string' ? s.replace(/\r\n/g, '\n') : s);
 /** 웹 화면에 보낼 번호: 화면 파일(JSX·CSS·HTML·Vue 등)의 수정만. 나머지는 사이드바 패널에서만 보인다 */
 const webMarks = (marks) => marks.filter((m) => UI_FILE_RE.test(m.file || ''));
 const sizeOf = (x) => Buffer.byteLength(JSON.stringify(x));
+
+/**
+ * 훅이 전을 모른 Bash 수정(original이 글이 아님: 큰 파일·스냅숏 상한·LFS 포인터 등)은 결과만 보여 준다(재생 단계·번호·기록 없음).
+ * 공유 changesFromEvent에 맡기면 previous ?? ''로 "통째로 새로 쓴 파일"이 되어, 기록의 전이 빈 글로 남는다
+ */
+function resultOnly(ev) {
+  const after = ev.snapshots && ev.snapshots[ev.file];
+  return typeof after === 'string' ? [{ file: ev.file, before: after, after, ops: [] }] : [];
+}
 
 function normalizeEvent(ev) {
   const out = { ...ev };
@@ -109,7 +118,9 @@ function createPipeline(deps) {
         while (queue.length) {
           const ev = queue.shift();
           let changes = [];
-          try { changes = changesFromEvent(ev, { previous: (f) => lastShown.get(f) }); } catch (e) { log(`변경 읽기 오류: ${e.message}`); }
+          try {
+            changes = ev.bash && typeof ev.original !== 'string' ? resultOnly(ev) : changesFromEvent(ev, { previous: (f) => lastShown.get(f) });
+          } catch (e) { log(`변경 읽기 오류: ${e.message}`); }
           log(`${ev.agent}${ev.subagent ? `·${ev.subagent}` : ''} ${ev.tool}: ${changes.map((c) => P.basename(c.file)).join(', ') || '(바뀐 파일 없음)'}`);
           for (const c of changes) {
             try { await playChange(ev, c); } catch (e) { log(`처리 오류: ${e && e.stack}`); }
