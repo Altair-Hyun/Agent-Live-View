@@ -18,6 +18,7 @@ const { createAgentCards } = require('./lib/agent-cards.js');
 const { createPipeline, webMarks } = require('./lib/pipeline.js');
 const { pickWorkspace, matchFocus } = require('./lib/workspaces.js');
 const { createProxies } = require('./lib/proxies.js');
+const { createStatics } = require('./lib/static-files.js');
 const { readSettings } = require('./lib/settings.js');
 const { createProxy } = require('./shared/lib/proxy.js');
 const { markAlive, savePrefs, loadMarks, writeJsonAtomic } = require('./shared/lib/marks.js');
@@ -109,6 +110,8 @@ export default function activate(orca) {
   const agentWorkspace = async (ids) => { const p = await cards.cardPath(ids); return p ? workspaceFor(p) : null; };
   const proxies = createProxies({ createProxy, overlaySource: () => fs.readFileSync(path.join(DIR, 'shared', 'media', 'overlay.js'), 'utf8'), log });
   st.proxies = proxies;
+  const statics = createStatics({ log }); // 개발 서버 없는 HTML을 내보내는 파일 서버
+  st.statics = statics;
   const browser = createBrowser({ cli, storage: { get: (k) => orca.storage.get(k), set: (k, v) => orca.storage.set(k, v) }, log });
 
   async function openPanel() {
@@ -135,6 +138,7 @@ export default function activate(orca) {
     workspaceFor,
     agentWorkspace,
     proxies,
+    statics,
     browser,
     openPanel,
     log,
@@ -245,5 +249,6 @@ export async function deactivate() {
   if (st.watcher) st.watcher.close();
   for (const done of [...st.helloWaiters]) done();
   if (st.proxies) st.proxies.closeAll();
+  if (st.statics) st.statics.closeAll();
   st.stopAlive();
 }

@@ -178,6 +178,45 @@ test('UI 파일과 개발 서버: 그 origin의 중계 서버를 띄우고 브�
   assert.deepEqual(rec.browser, [{ root, devUrl: 'http://localhost:5173/app', proxy: { origin: 'http://127.0.0.1:60001', viewers: 0 } }]);
 });
 
+test('개발 서버 없는 HTML: 파일 서버 주소로 브라우저 칸을 열고(reload), 같은 프로젝트의 CSS는 열린 화면을 다시 읽는다', async () => {
+  const urls = [];
+  const calls = [];
+  const statics = {
+    urlFor: async (r, f) => { urls.push([r, f]); return 'http://127.0.0.1:61000/web/index.html'; },
+    originOf: async () => (urls.length ? 'http://127.0.0.1:61000' : null),
+  };
+  const browser = {
+    ensure: async (a) => { calls.push(['ensure', a]); return { action: 'created', url: a.devUrl }; },
+    reload: async (a) => { calls.push(['reload', a]); return true; },
+  };
+  const { home, root, rec, p } = setup({ workspaceFor: () => root, deps: { statics, browser } });
+  const relay = { origin: 'http://127.0.0.1:60001', viewers: 0 };
+  // 아직 연 HTML이 없으면 CSS를 고쳐도 아무것도 열지 않는다
+  await drop(home, { file: path.join(root, 'web', 'style.css'), after: 'b{color:red}\n', old: 'blue', neu: 'red' });
+  await p.scan();
+  assert.deepEqual(calls, []);
+  const html = path.join(root, 'web', 'index.html');
+  await drop(home, { file: html, after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF' });
+  await p.scan();
+  assert.deepEqual(urls, [[root, html]]);
+  assert.deepEqual(rec.ensured, [['http://127.0.0.1:61000', root]]);
+  assert.deepEqual(calls, [['ensure', { root, devUrl: 'http://127.0.0.1:61000/web/index.html', proxy: relay, reload: true }]]);
+  await drop(home, { file: path.join(root, 'web', 'style.css'), after: 'b{color:green}\n', old: 'red', neu: 'green' });
+  await p.scan();
+  assert.deepEqual(calls[1], ['reload', { root, proxy: relay }]);
+  assert.equal(calls.length, 2);
+});
+
+test('개발 서버 없는 HTML이라도 웹 화면 열기를 끄면 파일 서버를 띄우지 않는다', async () => {
+  let asked = 0;
+  const statics = { urlFor: async () => { asked++; return 'http://127.0.0.1:61000/a.html'; }, originOf: async () => null };
+  const { home, root, rec, p } = setup({ workspaceFor: () => root, settings: { openBrowser: false }, deps: { statics } });
+  await drop(home, { file: path.join(root, 'a.html'), after: '<b>Save PDF</b>\n', old: 'Save', neu: 'Save PDF' });
+  await p.scan();
+  assert.equal(asked, 0);
+  assert.equal(rec.browser.length, 0);
+});
+
 test('Windows 경로의 rel은 "src/App.jsx"', async () => {
   const { home, rec, p } = setup({ deps: { path: path.win32, projectRoot: () => 'C:\\proj' } });
   const file = 'C:\\proj\\src\\App.jsx';
