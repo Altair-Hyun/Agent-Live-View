@@ -9,6 +9,7 @@
   const orca = window.orca;
   const $ = (id) => document.getElementById(id);
   const view = $('view'), canvas = $('canvas'), tabsEl = $('tabs'), bannersEl = $('banners'), foot = $('foot'), statusEl = $('status');
+  const tabbarEl = $('tabbar'), moreBtn = $('more'), menuEl = $('filemenu'), menuInput = $('filefind'), menuList = $('filelist');
 
   const FADE_STEPS = [0.30, 0.24, 0.18, 0.13, 0.08, 0.04];
   const FADE_MS = 1500;
@@ -53,11 +54,13 @@
   }
 
   // ── 탭 ──
+  let revealedKey = null; // 마지막으로 보이게 옮겨 둔 탭: 같은 탭이면 사용자가 휠로 옮긴 자리를 건드리지 않는다
   function renderTabs() {
     const list = [...tabs.values()].filter(shown);
     if (activeKey && !list.some((t) => t.key === activeKey)) activeKey = null;
     if (!activeKey && list.length) activeKey = list[list.length - 1].key;
     tabsEl.textContent = '';
+    let activeBtn = null;
     for (const t of list) {
       const b = document.createElement('button');
       b.className = 'tab';
@@ -67,11 +70,114 @@
       b.title = t.rel;
       b.appendChild(document.createElement('i'));
       b.appendChild(document.createTextNode(`${basename(t.rel)} · ${t.label}`));
-      b.addEventListener('click', () => { activeKey = t.key; renderTabs(); dirty = true; });
+      b.addEventListener('click', () => { activeKey = t.key; revealedKey = null; renderTabs(); dirty = true; });
       tabsEl.appendChild(b);
+      if (t.key === activeKey) activeBtn = b;
     }
+    tabbarEl.hidden = !list.length;
+    moreBtn.textContent = `전체 ${list.length} ▾`;
+    updateMore();
+    if (activeBtn && activeKey !== revealedKey) { revealTab(activeBtn, revealedKey !== null); revealedKey = activeKey; } // 재생이 넘어갈 때만 부드럽게
+    if (!menuEl.hidden) renderMenu();
     view.classList.toggle('is-empty', !list.length);
     dirty = true;
+  }
+
+  /** 탭이 다 보이지 않으면 가운데로 옮긴다(재생이 다른 파일로 넘어가도 지금 탭이 화면 밖에 남지 않게) */
+  function revealTab(b, smooth) {
+    const left = b.offsetLeft, right = left + b.offsetWidth;
+    const from = tabsEl.scrollLeft, to = from + tabsEl.clientWidth;
+    if (left >= from && right <= to) return;
+    tabsEl.scrollTo({ left: left - (tabsEl.clientWidth - b.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  /** 「전체 N ▾」는 탭이 넘칠 때만(목록을 연 동안은 그대로 둔다) */
+  function updateMore() {
+    moreBtn.hidden = menuEl.hidden && tabsEl.scrollWidth <= tabsEl.clientWidth + 1;
+  }
+
+  // ── 전체 파일 목록 ──
+  let menuItems = [];
+  let menuIndex = 0;
+  const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; };
+
+  /** 찾기 칸에 친 글자(소문자)와 이 파일이 맞는가. 대소문자를 가리지 않고 경로 어디든 */
+  function matchFile(t, q) {
+    return !q || t.rel.toLowerCase().includes(q);
+  }
+
+  function renderMenu() {
+    const q = menuInput.value.trim().toLowerCase();
+    menuItems = [...tabs.values()].filter(shown).filter((t) => matchFile(t, q));
+    menuIndex = Math.min(Math.max(0, menuIndex), Math.max(0, menuItems.length - 1));
+    menuList.textContent = '';
+    if (!menuItems.length) { menuList.appendChild(span('fm-empty', '맞는 파일이 없습니다')); return; }
+    menuItems.forEach((t, i) => {
+      const row = document.createElement('div');
+      row.className = t.key === activeKey ? 'fm-row is-active' : 'fm-row';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(i === menuIndex));
+      row.style.setProperty('--tab-color', t.color);
+      row.title = `${t.rel} · ${t.label}`;
+      const name = basename(t.rel);
+      const dir = t.rel.slice(0, t.rel.length - name.length).replace(/[\\/]+$/, '');
+      row.append(document.createElement('i'), span('fm-name', name), span('fm-dir', dir));
+      if (t.marks.length) { const c = span('fm-count', String(t.marks.length)); c.title = `바뀐 곳 ${t.marks.length}`; row.appendChild(c); }
+      row.addEventListener('mousedown', (e) => e.preventDefault()); // 찾기 칸의 입력 위치를 잃지 않게
+      row.addEventListener('click', () => pickMenu(t));
+      menuList.appendChild(row);
+    });
+    const sel = menuList.children[menuIndex];
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openMenu() {
+    menuEl.hidden = false;
+    moreBtn.setAttribute('aria-expanded', 'true');
+    menuInput.value = '';
+    menuIndex = Math.max(0, [...tabs.values()].filter(shown).findIndex((t) => t.key === activeKey));
+    renderMenu();
+    menuInput.focus();
+  }
+  function closeMenu() {
+    if (menuEl.hidden) return;
+    menuEl.hidden = true;
+    moreBtn.setAttribute('aria-expanded', 'false');
+    updateMore();
+  }
+  function pickMenu(t) {
+    activeKey = t.key;
+    revealedKey = null;
+    closeMenu();
+    renderTabs();
+    dirty = true;
+  }
+
+  moreBtn.addEventListener('click', () => (menuEl.hidden ? openMenu() : closeMenu()));
+  menuInput.addEventListener('input', () => { menuIndex = 0; renderMenu(); });
+  menuInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { menuIndex += e.key === 'ArrowDown' ? 1 : -1; renderMenu(); }
+    else if (e.key === 'Enter') { if (menuItems[menuIndex]) pickMenu(menuItems[menuIndex]); }
+    else if (e.key === 'Escape') { closeMenu(); moreBtn.focus(); }
+    else return;
+    e.preventDefault();
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (!menuEl.hidden && !menuEl.contains(e.target) && !moreBtn.contains(e.target)) closeMenu();
+  });
+  // 세로 휠을 가로 이동으로(스크롤바를 숨겨 두어 마우스로는 옮길 방법이 없었다). 트랙패드의 가로 밀기는 그대로 둔다
+  tabsEl.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    tabsEl.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+  // 사이드바 폭이 바뀌면 「전체」 버튼을 다시 정하고 지금 탭을 화면 안에 둔다
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      updateMore();
+      const b = tabsEl.querySelector('[aria-selected="true"]');
+      if (b) revealTab(b);
+    }).observe(tabsEl);
   }
 
   // ── 코드 ──
